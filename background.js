@@ -1051,13 +1051,20 @@ function isInActiveWindow() {
       const currentMin = now.getHours() * 60 + now.getMinutes();
 
       function parseTime(t) {
-        const [h, m] = t.split(':').map(Number);
+        // Guard against missing/malformed values (e.g. an imported schedule with
+        // an empty window) so a stray undefined can't throw and stall the loop.
+        if (typeof t !== 'string') return null;
+        const parts = t.split(':');
+        const h = Number(parts[0]);
+        const m = Number(parts[1]);
+        if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
         return h * 60 + m;
       }
 
       function inWindow(from, to) {
         const f = parseTime(from);
         const t = parseTime(to);
+        if (f == null || t == null) return false;   // unset/invalid window
         if (f <= t) {
           return currentMin >= f && currentMin <= t;
         } else {
@@ -1080,6 +1087,7 @@ function triggerCheck() {
       chrome.tabs.query({ url: 'https://ais.usvisa-info.com/*' }, (tabs) => {
         if (!tabs.length) {
           openManualLoginPage('Manual login');
+          scheduleNext();   // keep the loop alive while waiting for manual login
           return;
         }
         chrome.tabs.sendMessage(tabs[0].id, { type: 'WHAT_PAGE' }, (resp) => {
@@ -1089,6 +1097,10 @@ function triggerCheck() {
             chrome.storage.local.set({ manualSessionMode: false, pausedState: null }, () => {
               chrome.tabs.sendMessage(tabs[0].id, { type: 'DO_CHECK' }, () => void chrome.runtime.lastError);
             });
+          } else {
+            // Not logged in yet (or the tab didn't answer) — reschedule so we
+            // re-check instead of the loop dying silently here.
+            scheduleNext();
           }
         });
       });

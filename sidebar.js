@@ -143,7 +143,6 @@ function applyDetectedBookedDate(date, prevDate) {
       c.bookedDate = date;
       var maxTo = dayBefore(date);
       if (!c.dateTo || c.dateTo >= date) c.dateTo = maxTo;
-      else if (c.dateTo > maxTo) c.dateTo = maxTo;
       toSet.config = c;
     }
     chrome.storage.local.set(toSet);
@@ -932,7 +931,9 @@ function startAutoRefresh() {
 
       var rb = $('rsBookedDate');
       var rt = $('rsToDate');
-      if (rb && data.reschedule && data.reschedule.bookedDate &&
+      // Don't overwrite a field the user is actively editing (this refresh runs
+      // every second and would otherwise clobber their typing).
+      if (rb && document.activeElement !== rb && data.reschedule && data.reschedule.bookedDate &&
           rb.value !== data.reschedule.bookedDate) {
         rb.value = data.reschedule.bookedDate;
       }
@@ -946,9 +947,9 @@ function startAutoRefresh() {
       } else if (data.config && data.config.mode === 'reschedule' && data.monitoring && !data.config.bookedDate) {
         updateBookedDateStatus('pending');
       }
-      if (rt && data.reschedule && data.reschedule.toDate && rt.value !== data.reschedule.toDate) {
+      if (rt && document.activeElement !== rt && data.reschedule && data.reschedule.toDate && rt.value !== data.reschedule.toDate) {
         rt.value = data.reschedule.toDate;
       }
     });
-  }, 3000);
+  }, 1000);
 }

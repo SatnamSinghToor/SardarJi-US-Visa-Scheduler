@@ -588,8 +588,9 @@
       if (found) {
         config.bookedDate = found;
         const maxTo = dayBeforeISO(found);
+        // maxTo is the day before the booking, so any dateTo that isn't already
+        // >= the booking is guaranteed <= maxTo — one check is enough.
         if (!config.dateTo || config.dateTo >= found) config.dateTo = maxTo;
-        else if (config.dateTo > maxTo) config.dateTo = maxTo;
         saveDetectedBookedDate(found);
       } else if (!config.bookedDate) {
         log('Reschedule: booked date not detected yet — waiting for Groups page after login.');
@@ -1098,11 +1099,9 @@
       c.bookedDate = found;
       const maxTo = dayBeforeISO(found);
       if (!c.dateTo || c.dateTo >= found) c.dateTo = maxTo;
-      else if (c.dateTo > maxTo) c.dateTo = maxTo;
       const rs = d.reschedule || {};
       rs.bookedDate = found;
       if (!rs.toDate || rs.toDate >= found) rs.toDate = maxTo;
-      else if (rs.toDate > maxTo) rs.toDate = maxTo;
       chrome.storage.local.set({ config: c, reschedule: rs }, () => {
         if (prev) {
           log('Booked date corrected: ' + prev + ' → ' + found);
