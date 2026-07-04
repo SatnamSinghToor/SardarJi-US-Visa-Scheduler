@@ -6,15 +6,10 @@
 const LOGIN_URL = 'https://ais.usvisa-info.com/en-ca/niv/users/sign_in';
 const SITE_URL = 'https://ais.usvisa-info.com/en-ca/niv';
 
-// --- GitHub auto-update (no native host) ---
-// A Windows scheduled task (auto-update\install.ps1) downloads the repo ZIP
-// from GitHub every 30 min and syncs it into the folder Chrome loads the
-// extension from. Here we only detect that the files ON DISK are newer than
-// what's running (an unpacked extension serves its resources from disk, so
-// fetching our own manifest.json reads the freshly-synced file) and reload.
-// Never during monitoring.
+// --- GitHub update (sidebar open only; skip during monitoring) ---
 const GITHUB_MANIFEST_URL =
   'https://raw.githubusercontent.com/SatnamSinghToor/SardarJi-Visa-Scheduler/main/manifest.json';
+const NATIVE_HOST = 'com.sardarji.updater';
 const RELOAD_COOLDOWN_MS = 2 * 60 * 1000;
 
 function parseVersion(v) {
@@ -52,6 +47,27 @@ function markReloadDone(targetVersion) {
   chrome.storage.local.set({ lastReloadAt: Date.now(), lastReloadForVersion: targetVersion });
 }
 
+function tryNativePing() {
+  return new Promise(function(resolve) {
+    try {
+      chrome.runtime.sendNativeMessage(NATIVE_HOST, { action: 'ping' }, function(resp) {
+        resolve(!chrome.runtime.lastError && resp && resp.success);
+      });
+    } catch (e) { resolve(false); }
+  });
+}
+
+function tryNativeGitHubSync() {
+  return new Promise(function(resolve) {
+    try {
+      chrome.runtime.sendNativeMessage(NATIVE_HOST, { action: 'update' }, function(resp) {
+        if (chrome.runtime.lastError) { resolve({ ok: false }); return; }
+        resolve({ ok: true, resp: resp || {} });
+      });
+    } catch (e) { resolve({ ok: false }); }
+  });
+}
+
 function forceExtensionReload(reason, targetVersion) {
   return canReloadNow(targetVersion).then(function(allow) {
     if (!allow) return false;
@@ -62,15 +78,27 @@ function forceExtensionReload(reason, targetVersion) {
   });
 }
 
-// Version of the manifest.json currently ON DISK in the load folder (which the
-// scheduled sync task keeps up to date). For an unpacked extension this fetch
-// reads the file fresh from disk, unlike getManifest() which is the version
-// Chrome loaded at startup.
-function readDiskVersion() {
-  return fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })
-    .then(function(r) { return r.json(); })
-    .then(function(m) { return m && m.version ? m.version : null; })
-    .catch(function() { return null; });
+function syncFromGitHubAndMaybeReload(localVersion) {
+  return tryNativePing().then(function(ready) {
+    if (!ready) {
+      addLog('Auto-update skipped — run native-host\\install.ps1 once, then reload extension.');
+      return false;
+    }
+    return tryNativeGitHubSync().then(function(native) {
+      if (!native.ok || !native.resp || !native.resp.success) {
+        addLog('Auto-update failed — ' + ((native.resp && native.resp.error) || 'native host error'));
+        return false;
+      }
+      if (!native.resp.changed) {
+        addLog('Auto-update: already up to date (v' + localVersion + ').');
+        return false;
+      }
+      var newVer = native.resp.version || localVersion;
+      var msg = native.resp.message || ('Updated to v' + newVer);
+      addLog('Auto-update: ' + msg);
+      return forceExtensionReload('Updated to v' + newVer + ' — reloading...', newVer);
+    });
+  });
 }
 
 function trySidebarUpdateCheck() {
@@ -79,22 +107,13 @@ function trySidebarUpdateCheck() {
       chrome.storage.local.get(['monitoring'], function(d) {
         if (d.monitoring) { resolve(false); return; }
         var localVersion = chrome.runtime.getManifest().version;
-        readDiskVersion()
-          .then(function(diskVersion) {
-            // Synced files are already on disk → just reload to pick them up.
-            if (diskVersion && compareVersion(diskVersion, localVersion) !== 0) {
-              return forceExtensionReload(
-                'Update found on disk (v' + diskVersion + ') — reloading...', diskVersion);
+        fetchRemoteVersion()
+          .then(function(remoteVersion) {
+            if (!remoteVersion) return false;
+            if (compareVersion(remoteVersion, localVersion) > 0) {
+              addLog('GitHub has v' + remoteVersion + ' (running v' + localVersion + ') — syncing...');
             }
-            // Disk matches what's running; report if GitHub has something newer
-            // (the sync task will bring it down within ~30 min).
-            return fetchRemoteVersion().then(function(remoteVersion) {
-              if (remoteVersion && compareVersion(remoteVersion, localVersion) > 0) {
-                addLog('GitHub has v' + remoteVersion + ' (running v' + localVersion +
-                       ') — auto-sync task will apply it shortly.');
-              }
-              return false;
-            });
+            return syncFromGitHubAndMaybeReload(localVersion);
           })
           .then(resolve)
           .catch(function() { resolve(false); });
@@ -102,10 +121,6 @@ function trySidebarUpdateCheck() {
     } catch (e) { resolve(false); }
   });
 }
-
-// Also check periodically (not just when the sidebar opens), so the extension
-// picks up synced updates on its own. Skipped while monitoring (see above).
-chrome.alarms.create('auto-update-check', { delayInMinutes: 5, periodInMinutes: 30 });
 
 if (chrome.runtime.onStartup) {
   chrome.runtime.onStartup.addListener(restoreIfActive);
@@ -948,7 +963,6 @@ const SESSION_KEEPALIVE_MIN = 15;
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'check-slots') triggerCheck();
   else if (alarm.name === 'keep-alive') doKeepAlive();
-  else if (alarm.name === 'auto-update-check') trySidebarUpdateCheck();
 });
 
 function scheduleNext() {
