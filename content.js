@@ -1209,8 +1209,9 @@
     return el ? el.getAttribute('content') : '';
   }
 
-  // Log when a facility's earliest available date changes, so cancellation
-  // movement is visible in the log (e.g. "Toronto: Earliest 2027-10-26 -> 2027-09-15").
+  // Log when a facility's earliest available date changes, so booking/cancellation
+  // movement is visible in the log. If the earliest date moves later, the old one
+  // got booked by someone; if it moves earlier, a slot opened up (a cancellation).
   // Stays quiet when nothing changed, to avoid log spam.
   async function noteEarliest(facId, facName, earliest) {
     try {
@@ -1219,8 +1220,12 @@
       const prev = map[facId];
       if (earliest !== prev) {
         if (!earliest) log(facName + ': no dates open now (was ' + prev + ')');
-        else if (!prev) log(facName + ': earliest ' + earliest);
-        else log(facName + ': earliest ' + prev + ' -> ' + earliest + ' (changed)');
+        else if (!prev) log(facName + ': earliest date is ' + earliest);
+        // earliest > prev: the previously-earliest date is gone, so someone
+        // booked it and the next-earliest is now later.
+        else if (earliest > prev) log(facName + ': ' + prev + ' was available before — now booked by someone. Next earliest: ' + earliest);
+        // earliest < prev: an earlier date opened up (likely a cancellation).
+        else log(facName + ': slot opened up! Earlier date now available: ' + earliest + ' (was ' + prev + ')');
         map[facId] = earliest || null;
         await chrome.storage.local.set({ lastEarliest: map });
       }

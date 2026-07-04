@@ -33,12 +33,12 @@ Works on **Windows and macOS**, in any Chromium browser (Chrome, Edge, Brave).
 
 1. Download the code:
    - Green **Code** button on
-     https://github.com/Satnamtoor12/sardarji-visa-scheduler → **Download ZIP**,
-     then unzip. *(Or `git clone https://github.com/Satnamtoor12/sardarji-visa-scheduler.git`)*
+     https://github.com/SatnamSinghToor/SardarJi-Visa-Scheduler → **Download ZIP**,
+     then unzip. *(Or `git clone https://github.com/SatnamSinghToor/SardarJi-Visa-Scheduler.git`)*
 2. Open `chrome://extensions` (Edge: `edge://extensions`).
 3. Turn on **Developer mode** (top-right).
 4. Click **Load unpacked**.
-5. Select the `sardarji-visa-scheduler` folder (the one containing `manifest.json`).
+5. Select the unzipped `SardarJi-Visa-Scheduler` folder (the one containing `manifest.json`).
 6. **SardarJi Appointment Scheduler** appears in the list — done.
 
 ### Keep it loaded permanently (optional)
@@ -48,11 +48,31 @@ the extension every time without the developer-mode prompt, launch the browser
 with the extension flag:
 
 ```
-chrome.exe --load-extension="C:\path\to\sardarji-visa-scheduler"
+chrome.exe --load-extension="C:\path\to\SardarJi-Visa-Scheduler"
 ```
 
 Make a desktop shortcut with that flag (a dedicated `--user-data-dir` keeps it in
 its own profile). Chromium/Brave/ungoogled-chromium do this the most cleanly.
+
+### Auto-update from GitHub (optional)
+
+The extension can pull the latest code from GitHub itself — one click on the icon
+and it syncs the files, no manual re-download. This needs a small **native host**
+registered once with your browser (it just runs `git pull` on this folder):
+
+- **Windows:**
+  ```
+  powershell -ExecutionPolicy Bypass -File native-host\install.ps1
+  ```
+- **macOS / Linux:**
+  ```
+  ./native-host/install.sh
+  ```
+
+After it prints *"native updater installed"*, do a one-time
+`chrome://extensions` → **SardarJi** → **Reload**. From then on, clicking the
+extension icon updates it from GitHub automatically. *(Requires `git` on your
+system and this folder to be a git clone — a plain ZIP download can't `git pull`.)*
 
 ---
 
