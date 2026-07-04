@@ -530,17 +530,6 @@ body::-webkit-scrollbar-thumb {
   margin-top: 6px;
 }
 
-.disclaimer {
-  margin-top: 10px;
-  padding: 8px 10px;
-  background: #181825;
-  border: 1px solid #313244;
-  border-radius: 6px;
-  font-size: 10px;
-  color: #6c7086;
-  line-height: 1.4;
-}
-
 .footer {
   text-align: center;
   font-size: 10px;
