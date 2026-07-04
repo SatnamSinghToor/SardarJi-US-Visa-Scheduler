@@ -54,25 +54,23 @@ chrome.exe --load-extension="C:\path\to\SardarJi-Visa-Scheduler"
 Make a desktop shortcut with that flag (a dedicated `--user-data-dir` keeps it in
 its own profile). Chromium/Brave/ungoogled-chromium do this the most cleanly.
 
-### Auto-update from GitHub (optional)
+### Auto-update from GitHub (optional, Windows)
 
-The extension can pull the latest code from GitHub itself — one click on the icon
-and it syncs the files, no manual re-download. This needs a small **native host**
-registered once with your browser (it just runs `git pull` on this folder):
+The extension can keep itself up to date — a small scheduled task downloads the
+latest code from GitHub every 30 minutes and syncs it into the folder Chrome
+loads the extension from; the extension then reloads itself when it sees the
+new files (never in the middle of monitoring). No git, no native host.
 
-- **Windows:**
-  ```
-  powershell -ExecutionPolicy Bypass -File native-host\install.ps1
-  ```
-- **macOS / Linux:**
-  ```
-  ./native-host/install.sh
-  ```
+One-time setup:
 
-After it prints *"native updater installed"*, do a one-time
-`chrome://extensions` → **SardarJi** → **Reload**. From then on, clicking the
-extension icon updates it from GitHub automatically. *(Requires `git` on your
-system and this folder to be a git clone — a plain ZIP download can't `git pull`.)*
+```
+powershell -ExecutionPolicy Bypass -File auto-update\install.ps1
+```
+
+That registers the **"SardarJi Auto Sync"** scheduled task (every 30 min + at
+logon) and runs the first sync immediately. Check what it did any time in
+`%LOCALAPPDATA%\SardarJi\sync.log`. To remove it later:
+`Unregister-ScheduledTask -TaskName "SardarJi Auto Sync"`.
 
 ---
 
