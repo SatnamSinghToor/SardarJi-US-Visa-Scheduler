@@ -13,8 +13,7 @@
     "activeTab",
     "browsingData",
     "cookies",
-    "sidePanel",
-    "nativeMessaging"
+    "sidePanel"
   ],
   "host_permissions": [
     "https://ais.usvisa-info.com/*",

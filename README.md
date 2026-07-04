@@ -54,25 +54,11 @@ chrome.exe --load-extension="C:\path\to\SardarJi-Visa-Scheduler"
 Make a desktop shortcut with that flag (a dedicated `--user-data-dir` keeps it in
 its own profile). Chromium/Brave/ungoogled-chromium do this the most cleanly.
 
-### Auto-update from GitHub (optional)
+### Updating to a new version
 
-The extension can pull the latest code from GitHub itself — one click on the icon
-and it syncs the files, no manual re-download. This needs a small **native host**
-registered once with your browser (it just runs `git pull` on this folder):
-
-- **Windows:**
-  ```
-  powershell -ExecutionPolicy Bypass -File native-host\install.ps1
-  ```
-- **macOS / Linux:**
-  ```
-  ./native-host/install.sh
-  ```
-
-After it prints *"native updater installed"*, do a one-time
-`chrome://extensions` → **SardarJi** → **Reload**. From then on, clicking the
-extension icon updates it from GitHub automatically. *(Requires `git` on your
-system and this folder to be a git clone — a plain ZIP download can't `git pull`.)*
+When a newer version is on GitHub, the sidebar's Activity Log tells you.
+Updating is manual: download the latest ZIP (same link as above), replace the
+folder contents, then `chrome://extensions` → **SardarJi** → **Reload**.
 
 ---
 

@@ -38,13 +38,6 @@ VERSION="$(python3 -c "import json; print(json.load(open('manifest.json'))['vers
 echo "   Version: $VERSION"
 echo "   Folder:  $INSTALL_DIR"
 
-step 'Native updater install ho raha hai (one-time)...'
-if [[ -f "$INSTALL_DIR/native-host/install.sh" ]]; then
-  bash "$INSTALL_DIR/native-host/install.sh"
-else
-  echo "   native-host/install.sh nahi mila — skip."
-fi
-
 step 'Chrome khol raha hoon...'
 
 open_chrome() {
@@ -78,9 +71,6 @@ echo "Pehli baar:"
 echo "  1. chrome://extensions par Developer mode ON karo"
 echo "  2. Load unpacked -> ye folder select karo:"
 echo "     $INSTALL_DIR"
-echo ""
-echo "Native updater install ke baad:"
-echo "  -> Icon click = GitHub se auto-update (reload automatic)"
 echo ""
 echo "Manual reload (agar zaroorat ho):"
 echo "  -> SardarJi card par RELOAD button dabao"
