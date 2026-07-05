@@ -207,10 +207,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: true });
       break;
     case 'RATE_LIMITED':
-      addLog('Rate limited! Waiting 30 min before next check.');
-      sendTelegram('⚠️ <b>Rate Limited!</b>\nPausing for 30 minutes.');
-      chrome.alarms.create('check-slots', { delayInMinutes: 30 });
-      chrome.storage.local.set({ nextCheckAt: Date.now() + 30 * 60 * 1000 });
+      handleRateLimited();
       sendResponse({ ok: true });
       break;
     case 'PAGE_READY':
@@ -338,7 +335,8 @@ function startMonitoring(config) {
       loginInProgress: false,
       pausedState: null,
       manualSessionMode: false,
-      noBookingAlert: null
+      noBookingAlert: null,
+      rateLimitStrikes: 0
     });
     if (config.mode === 'reschedule') {
       addLog('Reschedule mode: ' + config.facilityName + ' — hunting dates BEFORE ' +
@@ -1095,8 +1093,28 @@ function triggerCheck() {
   });
 }
 
+// Adaptive rate-limit backoff. Each consecutive 429 doubles the pause
+// (30 → 60 → 120 → 240 min, capped); a normal completed check resets the
+// counter (see handleCheckComplete), so the server gets progressively more
+// breathing room the harder it pushes back, then returns to normal on its own.
+const RATE_LIMIT_BASE_MIN = 30;
+const RATE_LIMIT_MAX_MIN = 240;
+
+function handleRateLimited() {
+  chrome.storage.local.get(['rateLimitStrikes', 'monitoring'], (d) => {
+    if (!d.monitoring) return;
+    const strikes = (d.rateLimitStrikes || 0) + 1;
+    const mins = Math.min(RATE_LIMIT_BASE_MIN * Math.pow(2, strikes - 1), RATE_LIMIT_MAX_MIN);
+    chrome.storage.local.set({ rateLimitStrikes: strikes, nextCheckAt: Date.now() + mins * 60 * 1000 });
+    chrome.alarms.clear('keep-alive');
+    chrome.alarms.create('check-slots', { delayInMinutes: mins });
+    addLog('Rate limited (strike ' + strikes + ') — backing off ' + mins + ' min.');
+    sendTelegram('⚠️ <b>Rate Limited</b>\nBacking off ' + mins + ' min (strike ' + strikes + ').');
+  });
+}
+
 function handleCheckComplete(data) {
-  chrome.storage.local.get(['stats', 'monitoring', 'manualSessionMode'], (stored) => {
+  chrome.storage.local.get(['stats', 'monitoring', 'manualSessionMode', 'rateLimitStrikes'], (stored) => {
     // If STOP was pressed while this check was finishing, ignore the late
     // result entirely — don't update stats, re-login, or reschedule.
     if (!stored.monitoring) {
@@ -1122,13 +1140,16 @@ function handleCheckComplete(data) {
       return;
     }
 
-    // Rate limited → the RATE_LIMITED handler already set a 30-min backoff alarm.
+    // Rate limited → handleRateLimited already set the (adaptive) backoff alarm.
     // Do NOT reschedule here, or we'd overwrite that pause with a shorter one.
     if (data.currentPage === 'rate-limited') {
       chrome.alarms.clear('keep-alive');
       return;
     }
 
+    // A normal, un-limited check succeeded — clear any accumulated backoff so the
+    // next 429 (if any) starts again from the base delay.
+    if (stored.rateLimitStrikes) chrome.storage.local.set({ rateLimitStrikes: 0 });
     scheduleNext();
   });
 }

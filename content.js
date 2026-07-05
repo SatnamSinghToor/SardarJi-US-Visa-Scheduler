@@ -637,7 +637,7 @@
         }
 
         if (resp.status === 429) {
-          log('RATE LIMITED! Pausing checks for 30 min.');
+          log('Rate limited (429) — backing off.');
           chrome.runtime.sendMessage({ type: 'RATE_LIMITED' });
           done(0, 'rate-limited');
           return;
