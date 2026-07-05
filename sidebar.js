@@ -20,8 +20,33 @@ var activeTab = 'new';
 // The most recent Activity Log line, shown live in the status bar in place of
 // the plain "Idle" / "Monitoring..." text. Updated by updateLog().
 var latestLogLine = '';
+var lastMonitoring = false;
 function stripLogTs(line) {
   return String(line || '').replace(/^\[\d{1,2}:\d{2}:\d{2}\s*[AP]M\]\s*/i, '');
+}
+
+// Pick the status-bar colour class from the current situation (the latest log
+// line + whether we're monitoring). Order matters: success is checked before
+// error so a "Stopped — booked ..." line stays green, not red.
+function statusClassFor(monitoring, line) {
+  var l = (line || '').toLowerCase();
+  if (/booked|rescheduled to|found \(bookable\)|slot:|earlier slot|has been scheduled|successfully/.test(l)) return 'success';
+  if (/stopped|fail|rejected|invalid|error|no schedule|not found|no booking|nothing to/.test(l)) return 'error';
+  if (/rate limit|captcha|expired|paused|not confirmed|falling back|re-login|retry|waiting/.test(l)) return 'warn';
+  if (monitoring) {
+    if (/login|logging in|sign in|policy|type email|type password|clearing|cookies|dismiss/.test(l)) return 'logging-in';
+    return 'active';
+  }
+  return 'idle';
+}
+
+// Paint the status bar (colour + text) from the latest situation. Called from
+// both updateStatus (state changed) and updateLog (new log line).
+function applyStatusColor() {
+  var bar = $('status-bar');
+  var txt = $('status-text');
+  if (bar) bar.className = 'status ' + statusClassFor(lastMonitoring, latestLogLine);
+  if (txt) txt.textContent = latestLogLine || (lastMonitoring ? 'Monitoring...' : 'Idle');
 }
 
 // Local YYYY-MM-DD (toISOString shifts the date on non-UTC timezones).
@@ -846,24 +871,20 @@ function loadSavedData() {
 
 // ===== UI updates =====
 function updateStatus(monitoring, config) {
-  var bar = $('status-bar');
-  var txt = $('status-text');
   var startBtn = $('startBtn');
   var stopBtn = $('stopBtn');
 
+  lastMonitoring = !!monitoring;
   if (monitoring) {
-    var isRs = config && config.mode === 'reschedule';
-    if (bar) bar.className = 'status active';
-    // Show the live current log line; fall back to a plain label until logs land.
-    if (txt) txt.textContent = latestLogLine || (isRs ? 'Monitoring (Reschedule)...' : 'Monitoring...');
     if (startBtn) startBtn.disabled = true;
     if (stopBtn) stopBtn.disabled = false;
   } else {
-    if (bar) bar.className = 'status idle';
-    if (txt) txt.textContent = latestLogLine || 'Idle';
     if (startBtn) startBtn.disabled = false;
     if (stopBtn) stopBtn.disabled = true;
   }
+  // Colour + text now come from the situation (latest log line), not a fixed
+  // active/idle background.
+  applyStatusColor();
 }
 
 function updateStats(stats) {
@@ -898,10 +919,10 @@ function updateLog(log) {
   }
   box.innerHTML = html;
 
-  // Mirror the newest log line (minus its timestamp) into the status bar.
+  // Mirror the newest log line (minus its timestamp) into the status bar, and
+  // recolour it for the situation (stop = red, slot/booked = green, etc.).
   latestLogLine = log.length ? stripLogTs(log[log.length - 1]) : '';
-  var st = $('status-text');
-  if (st && latestLogLine) st.textContent = latestLogLine;
+  applyStatusColor();
 
   if (wasAtBottom) {
     box.scrollTop = box.scrollHeight;
