@@ -72,19 +72,8 @@ h1 {
   margin-bottom: 8px;
   font-weight: 600;
   font-size: 12px;
-  /* Box stays a constant neutral colour; only the border + a soft glow behind
-     it change with the situation, like light leaking out from behind the box. */
-  background: #2a2a3c;
-  border: 1px solid #3a3a4d;
-  transition: border-color 0.4s ease, box-shadow 0.4s ease;
+  background: #313244;   /* neutral box; situation is shown via the status text colour */
 }
-
-.status.idle       { border-color: #45475a; box-shadow: none; }
-.status.active     { border-color: #a6e3a1; box-shadow: 0 0 11px 1px rgba(166, 227, 161, 0.45); }
-.status.logging-in { border-color: #89b4fa; box-shadow: 0 0 11px 1px rgba(137, 180, 250, 0.45); }
-.status.error      { border-color: #f38ba8; box-shadow: 0 0 12px 1px rgba(243, 139, 168, 0.50); }  /* stop / failure — red glow */
-.status.success    { border-color: #a6e3a1; box-shadow: 0 0 13px 2px rgba(166, 227, 161, 0.55); }  /* slot found / booked — green glow */
-.status.warn       { border-color: #f9e2af; box-shadow: 0 0 11px 1px rgba(249, 226, 175, 0.45); }  /* captcha / rate-limit — amber glow */
 
 #status-dot {
   width: 9px;
@@ -92,6 +81,7 @@ h1 {
   border-radius: 50%;
   display: inline-block;
   flex: 0 0 auto;      /* never shrink the dot */
+  background: #6c7086; /* default; overridden per situation below */
 }
 
 /* Keep the status line to a single row: long text is clipped with an ellipsis
@@ -105,12 +95,12 @@ h1 {
   text-overflow: ellipsis;
 }
 
-.idle #status-dot { background: #6c7086; }
-.active #status-dot { background: #a6e3a1; animation: pulse 1.5s infinite; }
-.logging-in #status-dot { background: #89b4fa; animation: pulse 1s infinite; }
-.error #status-dot { background: #f38ba8; }
-.success #status-dot { background: #a6e3a1; animation: pulse 1.5s infinite; }
-.warn #status-dot { background: #f9e2af; animation: pulse 1.5s infinite; }
+body[data-status="idle"] #status-dot { background: #6c7086; }
+body[data-status="active"] #status-dot { background: #a6e3a1; animation: pulse 1.5s infinite; }
+body[data-status="logging-in"] #status-dot { background: #89b4fa; animation: pulse 1s infinite; }
+body[data-status="error"] #status-dot { background: #f38ba8; }
+body[data-status="success"] #status-dot { background: #a6e3a1; animation: pulse 1.5s infinite; }
+body[data-status="warn"] #status-dot { background: #f9e2af; animation: pulse 1.5s infinite; }
 
 @keyframes pulse {
   0%, 100% { opacity: 1; }

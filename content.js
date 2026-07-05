@@ -346,12 +346,11 @@
   // ==================== AUTO LOGIN ====================
 
   async function doLogin(email, password) {
-    log('=== MACRO LOGIN START ===');
+    log('Logging in...');
 
     try {
       if (aborted) { log('Aborted'); return; }
       // ===== STEP 1: Wait for email field =====
-      log('Step 1: Find email field');
       await dismissBlockingModal();
       let emailField = null;
       for (let attempt = 0; attempt < 20; attempt++) {
@@ -375,11 +374,9 @@
       await delay(150 + Math.random() * 200);
 
       // ===== STEP 2: Scroll email into view & focus =====
-      log('Step 2: Focus email field');
       await macroScrollToAndFocus(emailField);
 
       // ===== STEP 3: Type email via OS keyboard =====
-      log('Step 3: Type email');
       await macroFocusAndType(emailField, email);
       if (!forceInputValue(emailField, email, 'email')) {
         resetCursor();
@@ -389,7 +386,6 @@
       await delay(150 + Math.random() * 150);
 
       // ===== STEP 4: Find password field =====
-      log('Step 4: Find password field');
       const passField =
         document.getElementById('user_password') ||
         document.querySelector('input[name="user[password]"]') ||
@@ -403,7 +399,6 @@
       }
 
       // ===== STEP 5: Type password via OS keyboard =====
-      log('Step 5: Type password');
       await macroFocusAndType(passField, password);
       if (!forceInputValue(passField, password, 'password')) {
         resetCursor();
@@ -413,18 +408,15 @@
       await delay(150 + Math.random() * 150);
 
       // ===== STEP 6: Dismiss any error modal =====
-      log('Step 6: Dismiss modal if present');
       await dismissBlockingModal();
 
       // ===== STEP 7: Check policy checkbox =====
-      log('Step 7: Check policy box');
       const policyOk = await ensurePolicyChecked();
       if (!policyOk) {
         log('Policy checkbox could not be verified; continuing cautiously');
       }
 
       // ===== STEP 8: Scroll to Sign In button =====
-      log('Step 8: Find submit button');
       const submitBtn =
         document.querySelector('input[name="commit"]') ||
         document.querySelector('button[name="commit"]') ||
@@ -441,7 +433,7 @@
           return;
         }
         await dismissBlockingModal();
-        log('Step 9: Click Sign In');
+        log('Clicking Sign In...');
         await macroScrollToAndFocus(submitBtn);
         await macroClick(submitBtn);
 
@@ -1438,10 +1430,22 @@
   }
 
   // Scroll element into view, then move synthetic cursor to it
+  // Is the element already fully within the visible viewport?
+  function inViewport(el) {
+    const r = el.getBoundingClientRect();
+    const vh = window.innerHeight || document.documentElement.clientHeight;
+    const vw = window.innerWidth || document.documentElement.clientWidth;
+    return r.top >= 0 && r.left >= 0 && r.bottom <= vh && r.right <= vw && r.width > 0 && r.height > 0;
+  }
+
   async function macroScrollToAndFocus(el) {
     if (!el) return;
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    await delay(120 + Math.random() * 120);
+    // Only scroll if the element isn't already on screen — otherwise the page
+    // jumps needlessly (e.g. the Sign In button is already visible).
+    if (!inViewport(el)) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      await delay(120 + Math.random() * 120);
+    }
     initCursor();
     await moveCursorTo(el);
     await delay(60 + Math.random() * 80);
@@ -1452,13 +1456,10 @@
   async function ensurePolicyChecked() {
     var cb = document.getElementById('policy_confirmed') ||
              document.querySelector('input[name="policy_confirmed"]');
-    if (!cb) { log('No policy checkbox'); return true; }
-    if (cb.checked) { log('Checkbox already checked'); return true; }
-
-    log('Force-checking policy box (all methods)...');
+    if (!cb) return true;                 // no checkbox on this page — nothing to do
+    if (cb.checked) return true;          // already accepted
 
     var wrapper = cb.closest('[class*="icheckbox"], [class*="iCheck"]');
-    log('Wrapper: ' + (wrapper ? wrapper.className : 'NONE'));
 
     // METHOD 1: Native setter — bypasses iCheck's defenses on the input
     try {
@@ -1492,13 +1493,11 @@
     // Fallback: if the input still isn't checked, do a real click. iCheck
     // toggles, so only click when it's currently unchecked.
     if (!cb.checked) {
-      log('Still unchecked, trying native click...');
       try { cb.click(); } catch (e) {}
       await delay(300);
     }
 
     var wrapperChecked = wrapper ? wrapper.classList.contains('checked') : false;
-    log('Result: cb.checked=' + cb.checked + ', wrapper.checked=' + wrapperChecked);
     return cb.checked || wrapperChecked;
   }
 
@@ -1566,7 +1565,8 @@
     }
 
     const ok = el.value === text;
-    log((label || 'input') + ' value ' + (ok ? 'verified' : 'mismatch after fill'));
+    // Stay quiet on success; only surface a real fill problem.
+    if (!ok) log((label || 'input') + ' value mismatch after fill');
     return ok;
   }
 

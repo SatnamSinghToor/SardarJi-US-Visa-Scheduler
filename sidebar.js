@@ -43,9 +43,11 @@ function statusClassFor(monitoring, line) {
 // Paint the status bar (colour + text) from the latest situation. Called from
 // both updateStatus (state changed) and updateLog (new log line).
 function applyStatusColor() {
-  var bar = $('status-bar');
   var txt = $('status-text');
-  if (bar) bar.className = 'status ' + statusClassFor(lastMonitoring, latestLogLine);
+  var cls = statusClassFor(lastMonitoring, latestLogLine);
+  // The status box itself stays neutral; the situation glow is a coloured frame
+  // around the WHOLE extension, driven by data-status on <body>.
+  if (document.body) document.body.setAttribute('data-status', cls);
   if (txt) txt.textContent = latestLogLine || (lastMonitoring ? 'Monitoring...' : 'Idle');
 }
 
