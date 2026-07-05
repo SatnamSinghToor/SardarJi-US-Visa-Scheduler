@@ -73,7 +73,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const r = await fetch('https://api.telegram.org/bot' + token + '/sendMessage', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: chatId, text: '✅ SardarJi Appointment Scheduler connected!', parse_mode: 'HTML' })
+        body: JSON.stringify({ chat_id: chatId, text: '✅ SardarJi US Visa Scheduler connected!', parse_mode: 'HTML' })
       });
       const d = await r.json();
       els.testBtn.textContent = d.ok ? 'Sent!' : 'Failed!';

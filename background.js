@@ -720,7 +720,7 @@ function handleLoginFailed(reason) {
         }, () => {
           addLog('CAPTCHA — press Resume to clear cookies and log in manually.');
           sendTelegram('🔴 <b>CAPTCHA blocked login</b>\n' + msg + '\nPress Resume in the sidebar — cookies will be cleared, then log in manually.');
-          stopMonitoring();
+          stopMonitoring('CAPTCHA — log in manually, then Resume');
         });
       });
       return;
@@ -728,7 +728,7 @@ function handleLoginFailed(reason) {
       addLog('STOPPED — login rejected by website: "' + msg + '". No retry. Fix credentials, then start again.');
       sendTelegram('🔴 <b>Login failed</b>\nWebsite said: ' + msg + '\nMonitoring stopped — fix credentials and restart.');
     }
-    stopMonitoring();
+    stopMonitoring('login rejected: ' + msg);
     return;
   }
 
@@ -741,7 +741,7 @@ function handleLoginFailed(reason) {
       addLog('Login kept failing (' + msg + ') after ' + MAX_TRANSIENT_RETRIES + ' retries. Stopping.');
       sendTelegram('🔴 <b>Login keeps timing out</b>\nReason: ' + msg + '\nMonitoring stopped.');
       chrome.storage.local.set({ loginAttempts: 0 });
-      stopMonitoring();
+      stopMonitoring('login kept failing: ' + msg);
       return;
     }
     addLog('Transient login issue ("' + msg + '") — restarting login (try ' + attempts + '/' + MAX_TRANSIENT_RETRIES + ')...');
@@ -798,7 +798,7 @@ function handleNoBookingFound() {
     const cfg = d.config || {};
     if (!d.monitoring || cfg.mode !== 'reschedule') return;
     addLog('STOPPED: ' + NO_BOOKING_MESSAGE);
-    stopMonitoring();
+    stopMonitoring('no booking on this account to reschedule');
     // Persist so the sidebar shows the warning even if opened later.
     chrome.storage.local.set({ noBookingAlert: { text: NO_BOOKING_MESSAGE, at: Date.now() } });
     notifyDesktop('no-booking-' + Date.now(), {
@@ -864,7 +864,7 @@ function resumeMonitoring() {
   });
 }
 
-function stopMonitoring() {
+function stopMonitoring(reason) {
   chrome.alarms.clear('check-slots');
   chrome.alarms.clear('keep-alive');
   chrome.storage.local.set({
@@ -883,7 +883,9 @@ function stopMonitoring() {
       try { chrome.tabs.sendMessage(t.id, { type: 'ABORT' }, () => void chrome.runtime.lastError); } catch (e) {}
     });
   });
-  addLog('Stopped');
+  // Include the reason (if given) so the last log line — mirrored into the
+  // sidebar status bar — explains WHY it stopped, not just "Stopped".
+  addLog(reason ? 'Stopped — ' + reason : 'Stopped');
 }
 
 // ==================== CHECK CYCLE ====================
@@ -1238,7 +1240,7 @@ function handleBookingResult(data) {
       chrome.storage.local.set({ lastBooking });
       chrome.runtime.sendMessage({ type: 'BOOKING_CONFIRMED', data: lastBooking }, () => void chrome.runtime.lastError);
 
-      stopMonitoring();
+      stopMonitoring((isReschedule ? 'rescheduled to ' : 'booked ') + data.date + ' @ ' + data.facility);
       playSound();
     });
   } else {

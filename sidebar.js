@@ -17,6 +17,13 @@ function $$(sel) { return document.querySelectorAll(sel); }
 // (move an existing booking to an earlier date).
 var activeTab = 'new';
 
+// The most recent Activity Log line, shown live in the status bar in place of
+// the plain "Idle" / "Monitoring..." text. Updated by updateLog().
+var latestLogLine = '';
+function stripLogTs(line) {
+  return String(line || '').replace(/^\[\d{1,2}:\d{2}:\d{2}\s*[AP]M\]\s*/i, '');
+}
+
 // Local YYYY-MM-DD (toISOString shifts the date on non-UTC timezones).
 function localISODate(d) {
   return d.getFullYear() + '-' +
@@ -32,13 +39,13 @@ function dayBefore(iso) {
 }
 
 function sanitizeHeader() {
-  document.title = 'SardarJi Scheduler';
+  document.title = 'SardarJi US Visa Scheduler';
   var h1 = document.querySelector('.brand h1');
-  if (h1) h1.textContent = 'SardarJi Scheduler';
+  if (h1) h1.textContent = 'SardarJi US Visa Scheduler';
   var stale = $('updateStatus');
   if (stale) stale.remove();
   var footer = $('footerVersion');
-  if (footer) footer.textContent = 'SardarJi v' + ((chrome.runtime.getManifest() || {}).version || '');
+  if (footer) footer.textContent = 'SardarJi US Visa Scheduler v' + ((chrome.runtime.getManifest() || {}).version || '');
 }
 
 function init() {
@@ -472,7 +479,7 @@ function wireTestTelegram() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         chat_id: chatId,
-        text: '✅ SardarJi Scheduler connected!',
+        text: '✅ SardarJi US Visa Scheduler connected!',
         parse_mode: 'HTML'
       })
     }).then(function(r) { return r.json(); })
@@ -847,12 +854,13 @@ function updateStatus(monitoring, config) {
   if (monitoring) {
     var isRs = config && config.mode === 'reschedule';
     if (bar) bar.className = 'status active';
-    if (txt) txt.textContent = isRs ? 'Monitoring (Reschedule)...' : 'Monitoring...';
+    // Show the live current log line; fall back to a plain label until logs land.
+    if (txt) txt.textContent = latestLogLine || (isRs ? 'Monitoring (Reschedule)...' : 'Monitoring...');
     if (startBtn) startBtn.disabled = true;
     if (stopBtn) stopBtn.disabled = false;
   } else {
     if (bar) bar.className = 'status idle';
-    if (txt) txt.textContent = 'Idle';
+    if (txt) txt.textContent = latestLogLine || 'Idle';
     if (startBtn) startBtn.disabled = false;
     if (stopBtn) stopBtn.disabled = true;
   }
@@ -889,6 +897,11 @@ function updateLog(log) {
     html += '<div>' + d.innerHTML + '</div>';
   }
   box.innerHTML = html;
+
+  // Mirror the newest log line (minus its timestamp) into the status bar.
+  latestLogLine = log.length ? stripLogTs(log[log.length - 1]) : '';
+  var st = $('status-text');
+  if (st && latestLogLine) st.textContent = latestLogLine;
 
   if (wasAtBottom) {
     box.scrollTop = box.scrollHeight;

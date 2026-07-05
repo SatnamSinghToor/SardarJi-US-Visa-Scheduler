@@ -786,9 +786,19 @@
         done(1);
         return;
       }
+      // FAST PATH: direct API POST (~50-200ms) — skips navigating to the form,
+      // filling the selects, and clicking Confirm. Reads the real form fields +
+      // CSRF token from the live page, so nothing is guessed. Falls back to the
+      // DOM flow below if it can't confirm success, so a booking is never lost.
+      if (config.directApi !== false) {
+        const booked = await directBook(config, date, time, scheduleId);
+        if (booked) return;
+        log('Direct API not confirmed — using the form as fallback.');
+      }
+
       log('Time: ' + time + '. Going to form...');
 
-      // Save state and navigate
+      // Save state and navigate (DOM fallback)
       chrome.storage.local.set({
         bookingState: {
           step: 'fill-form',
@@ -805,6 +815,129 @@
       log('Booking error: ' + err.message);
       chrome.storage.local.remove('bookingState');
       done(1);
+    }
+  }
+
+  // Direct API booking: POST the appointment form straight to the server instead
+  // of driving the DOM. Both new bookings and reschedules use the same endpoint
+  // (submitting an earlier date IS the reschedule). Returns true only when the
+  // server confirms the booking; returns false on any doubt so the caller can
+  // fall back to the slower but proven DOM flow. Never throws.
+  async function directBook(config, date, time, scheduleId) {
+    const t0 = (self.performance || Date).now();
+    // A booking must not fire without a target facility.
+    if (!config.facilityId) return false;
+    if (aborted) return false;
+
+    // fetch with a hard timeout so a hung request can't stall the booking.
+    const fetchT = async (url, opts, ms) => {
+      const ctrl = new AbortController();
+      const to = setTimeout(() => ctrl.abort(), ms || 8000);
+      try { return await fetch(url, Object.assign({ signal: ctrl.signal }, opts)); }
+      finally { clearTimeout(to); }
+    };
+
+    try {
+      // 1. Load the appointment form (as a normal page, NOT an XHR — sending
+      //    X-Requested-With here can make Rails answer with a partial/JS instead
+      //    of the full HTML form we need to read the token from).
+      const pageResp = await fetchT('/en-ca/niv/schedule/' + scheduleId + '/appointment', {
+        credentials: 'same-origin',
+        headers: { 'Accept': 'text/html,application/xhtml+xml' }
+      });
+      if (!pageResp.ok || pageResp.url.includes('/users/sign_in')) return false;
+      if (aborted) return false;
+      const doc = new DOMParser().parseFromString(await pageResp.text(), 'text/html');
+      const form = doc.querySelector('form#appointment-form') ||
+                   doc.querySelector('form[action*="/appointment"]') ||
+                   doc.querySelector('form');
+      if (!form) return false;
+
+      // 2. Carry over every field the form would normally submit (authenticity
+      //    token, utf8, _method for reschedule, ASC blanks, etc.) so we don't
+      //    drop anything required.
+      const params = new URLSearchParams();
+      form.querySelectorAll('input[name], select[name], textarea[name]').forEach((el) => {
+        const type = (el.getAttribute('type') || '').toLowerCase();
+        if (type === 'submit' || type === 'button' || type === 'file') return;
+        if ((type === 'checkbox' || type === 'radio') && !el.checked) return;
+        params.set(el.name, el.value != null ? el.value : '');
+      });
+
+      // 3. Set our target slot. Prefer the form's own field name if present,
+      //    else fall back to the conventional Rails name (the date/time selects
+      //    are often populated by JS and absent from the static HTML — the
+      //    server validates the value, not the markup).
+      const setSlotField = (suffix, canonical, value) => {
+        let key = null;
+        for (const k of params.keys()) {
+          if (k.indexOf('consulate_appointment') !== -1 && k.slice(-suffix.length) === suffix) { key = k; break; }
+        }
+        params.set(key || canonical, value);
+      };
+      setSlotField('[facility_id]', 'appointments[consulate_appointment][facility_id]', String(config.facilityId));
+      setSlotField('[date]',        'appointments[consulate_appointment][date]',        date);
+      setSlotField('[time]',        'appointments[consulate_appointment][time]',        time);
+
+      // Ensure the always-required Rails fields exist.
+      if (!params.has('utf8')) params.set('utf8', '✓');
+      params.set('confirmed_limit_message', '1');
+      params.set('use_consulate_appointment_capacity', 'true');
+
+      if (aborted) return false;   // last check before the irreversible POST
+
+      // 4. Fire the POST as a normal form submission (no X-Requested-With).
+      const token = (form.querySelector('input[name="authenticity_token"]') || {}).value || getCSRF();
+      const action = form.getAttribute('action') || ('/en-ca/niv/schedule/' + scheduleId + '/appointment');
+      const resp = await fetchT(action, {
+        method: 'POST',
+        credentials: 'same-origin',
+        redirect: 'follow',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Accept': 'text/html,application/xhtml+xml',
+          'X-CSRF-Token': token
+        },
+        body: params.toString()
+      }, 12000);
+      const body = ((await resp.text()) || '').toLowerCase();
+      const ms = Math.round((self.performance || Date).now() - t0);
+
+      // Success requires an EXPLICIT confirmation on the page — never infer it
+      // from "the URL no longer says /appointment", because a FAILED booking
+      // also redirects away from the form. A false positive would wrongly claim
+      // "booked" and stop monitoring; when unsure we return false and let the
+      // DOM fallback navigate and verify for real. (Same signals the DOM flow's
+      // pageIndicatesBooked uses.)
+      const positive = body.includes('successfully scheduled') || body.includes('has been scheduled') ||
+                       body.includes('appointment confirmation') || body.includes('you have successfully') ||
+                       body.includes('confirmation number');
+      const negative = body.includes('no longer available') || body.includes('not available') ||
+                       body.includes('could not') || body.includes('try again') ||
+                       body.includes('select the checkbox');
+
+      if (positive && !negative) {
+        log('Direct API booked in ' + ms + 'ms: ' + date + ' ' + time);
+        chrome.storage.local.remove('bookingState');
+        chrome.runtime.sendMessage({
+          type: 'BOOKING_RESULT',
+          data: { success: true, date: date, time: time, facility: config.facilityName }
+        });
+        return true;
+      }
+
+      // Not confirmed. Say why, so the log is diagnosable: slot taken vs the
+      // server bounced us back to the form vs an unrecognised response.
+      const reason = negative ? 'slot taken/rejected'
+                   : body.includes('appointments_consulate_appointment_facility_id') ? 'server returned the form again'
+                   : 'response not recognised';
+      log('Direct API not confirmed (' + reason + ', ' + ms + 'ms) — falling back to form.');
+      return false;
+    } catch (e) {
+      if (aborted) { log('Direct API cancelled (stopped).'); return false; }
+      const msg = (e && e.name === 'AbortError') ? 'timed out' : (e && e.message) || 'error';
+      log('Direct API ' + msg + ' — falling back to form.');
+      return false;
     }
   }
 
@@ -1437,11 +1570,24 @@
     return ok;
   }
 
+  // Is the element actually shown to the user (not display:none / hidden / zero
+  // size / transparent)? querySelector alone matches hidden template dialogs too.
+  function isVisible(el) {
+    if (!el) return false;
+    if (el.offsetWidth === 0 && el.offsetHeight === 0 && el.getClientRects().length === 0) return false;
+    const cs = getComputedStyle(el);
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity || '1') > 0;
+  }
+
   async function dismissBlockingModal() {
     const modal =
       document.querySelector('.swal2-popup, .swal-modal, .modal.in, .modal.show') ||
       document.querySelector('[role="dialog"]');
-    if (!modal) return false;
+    // Only act on a modal that is genuinely on screen. The visa login page keeps
+    // a hidden [role="dialog"] element in its markup; without this check the
+    // extension "dismisses" a modal that the user never sees (and clicks a hidden
+    // button), logging a confusing line every login.
+    if (!modal || !isVisible(modal)) return false;
 
     const btn =
       modal.querySelector('.swal2-confirm, .swal-button--confirm, button.confirm, .btn-success, button') ||
@@ -1480,12 +1626,15 @@
       el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: char }));
       el.dispatchEvent(new KeyboardEvent('keyup', keyOpts));
 
-      // Very fast typing with a touch of variation (quick but not robotic).
-      var baseDelay = 12 + Math.random() * 28;
-      if ('@.-_!#$%'.includes(char)) baseDelay += 15 + Math.random() * 30;
-      if (char >= '0' && char <= '9') baseDelay += 8 + Math.random() * 15;
-      if (Math.random() < 0.08) baseDelay += 50 + Math.random() * 80;
-      await delay(baseDelay);
+      // Fast typing with slight variation. Use a PRECISE timer (not the coarse
+      // 200ms-step delay(), which floored every keystroke to ~200ms) so these
+      // sub-100ms waits are honoured — roughly 4x faster than before. Abort is
+      // still respected via the `if (aborted) return` at the top of the loop.
+      var baseDelay = 30 + Math.random() * 25;
+      if ('@.-_!#$%'.includes(char)) baseDelay += 10 + Math.random() * 15;
+      if (char >= '0' && char <= '9') baseDelay += 6 + Math.random() * 10;
+      if (Math.random() < 0.06) baseDelay += 40 + Math.random() * 60;
+      await new Promise(function(r) { setTimeout(r, baseDelay); });
     }
 
     el.dispatchEvent(new Event('change', { bubbles: true }));

@@ -1,4 +1,4 @@
-# Function Reference — SardarJi Appointment Scheduler
+# Function Reference — SardarJi US Visa Scheduler
 
 A complete A–Z list of every function in the project, grouped by file, with a
 one-line description of what each does.

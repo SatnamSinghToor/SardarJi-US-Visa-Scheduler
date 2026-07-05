@@ -2,7 +2,7 @@
   <img src="icons/icon128.png" alt="SardarJi logo" width="120" height="120">
 </p>
 
-<h1 align="center">SardarJi Appointment Scheduler</h1>
+<h1 align="center">SardarJi US Visa Scheduler</h1>
 
 A Chrome/Chromium extension that monitors US visa appointment slots on
 `ais.usvisa-info.com` (Canada / `en-ca`), auto-logs in, alerts you when a slot in
@@ -39,7 +39,7 @@ Works on **Windows and macOS**, in any Chromium browser (Chrome, Edge, Brave).
 3. Turn on **Developer mode** (top-right).
 4. Click **Load unpacked**.
 5. Select the unzipped `SardarJi-Visa-Scheduler` folder (the one containing `manifest.json`).
-6. **SardarJi Appointment Scheduler** appears in the list — done.
+6. **SardarJi US Visa Scheduler** appears in the list — done.
 
 ### Keep it loaded permanently (optional)
 
@@ -58,7 +58,7 @@ its own profile). Chromium/Brave/ungoogled-chromium do this the most cleanly.
 
 When a newer version is on GitHub, the sidebar's Activity Log tells you.
 Updating is manual: download the latest ZIP (same link as above), replace the
-folder contents, then `chrome://extensions` → **SardarJi** → **Reload**.
+folder contents, then `chrome://extensions` → **SardarJi US Visa Scheduler** → **Reload**.
 
 ---
 
