@@ -135,10 +135,7 @@ To update: download the latest ZIP, replace the folder contents, then
 | `options.*`        | Settings page                                                  |
 | `options-base.css` | Shared form styles                                             |
 | `offscreen.*`      | Plays the alert sound                                          |
-| `build.js`         | Optional minified build into `../sardarji-dist`                |
 | `icons/`           | Extension icons                                                |
-
-For a function-by-function reference, see [FUNCTIONS.md](FUNCTIONS.md).
 
 ---
 
