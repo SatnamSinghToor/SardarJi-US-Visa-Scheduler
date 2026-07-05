@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <strong>Manifest V3</strong> · Works on Chrome, Edge, and Brave · Windows &amp; macOS
+  <strong>Manifest V3</strong> · Works on Chrome, Edge, and Brave · Windows, macOS &amp; Linux
 </p>
 
 ---
@@ -31,11 +31,24 @@
   form flow if needed.
 - **Smart timing** — randomized check intervals and optional active-hours
   windows (with a weekdays-only option) keep the traffic pattern reasonable.
+  A lightweight keep-alive ping fires between checks when the gap is long
+  enough that the site's session could otherwise time out.
 - **Resilient** — detects expired sessions and re-logs in on its own; backs off
-  on rate-limiting; stops cleanly on invalid credentials or a CAPTCHA.
+  adaptively on rate-limiting (30 → 60 → 120 → 240 min, easing back down once
+  checks succeed again); stops cleanly on invalid credentials or a CAPTCHA.
+- **CAPTCHA-safe resume** — if the site shows a CAPTCHA, monitoring pauses and
+  asks you to log in manually once; press **Resume** afterward and it picks
+  monitoring back up automatically.
 - **Alerts** — desktop notification, alert sound, and optional Telegram messages
-  on slot found / booked.
-- **Portable settings** — export and import your full configuration as JSON.
+  on slot found / booked, plus an in-panel "booking celebration" banner.
+- **Slot history** — the last several detected slots (date, time, facility) are
+  kept in the side panel so you can see what opened up even after an alert
+  scrolls out of the log.
+- **Portable settings** — export and import your full configuration (including
+  credentials and preferences) as a JSON file.
+- **Update check** — the side panel quietly compares its version against the
+  GitHub repo and logs a note when a newer release is available (no
+  auto-update — you still download and reload manually).
 
 ---
 
@@ -82,14 +95,26 @@ Open the **Reschedule** tab:
 4. Press **START RESCHEDULE**.
 
 The extension can never move your appointment to a *later* date — only earlier.
+If the account has no existing booking to move, it stops and tells you to book
+one first from the **Schedule** tab.
+
+### If a CAPTCHA appears
+
+The extension can't solve CAPTCHAs. When one blocks login, monitoring pauses,
+cookies are cleared, and a banner asks you to log in manually on the visa tab.
+Once you're logged in, press **RESUME MONITORING** in the side panel to
+continue where it left off.
 
 ### Advanced settings
 
 Under **Advanced** you can configure:
 
+- **Multiple facilities** — check several consulates at once.
 - **Active hours** — one or two time windows, plus weekdays-only.
-- **Telegram alerts** — bot token + chat ID.
+- **Telegram alerts** — bot token + chat ID, with a test-message button.
 - **Preferred time range** and **sound / desktop notification** toggles.
+- **Export / Import** — save your full setup to a JSON file, or load one back
+  (useful when moving to a new machine or browser profile).
 
 ---
 
@@ -106,8 +131,9 @@ To update: download the latest ZIP, replace the folder contents, then
 - Your **email and password never leave your computer** — they are stored in the
   browser's local extension storage and used only to sign in to the official
   visa website, exactly as you would yourself.
-- The only outbound requests are to the **visa website** and, if you enable it,
-  to **your own Telegram bot**.
+- The only outbound requests are to the **visa website**, **GitHub** (to check
+  for a newer version — read-only, no data sent), and, if you enable it, to
+  **your own Telegram bot**.
 - The full source is public in this repository.
 
 ---
