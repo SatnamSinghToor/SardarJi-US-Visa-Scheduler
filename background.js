@@ -705,9 +705,15 @@ function handleLoginFailed(reason) {
 
   // FATAL: the website rejected the credentials, or a captcha is blocking. No
   // amount of retrying helps, and retrying wrong credentials risks a lockout.
+  // NOTE: only match the website's actual rejection phrasing here — generic
+  // step-failure reasons like 'Password field not found' or 'Could not fill
+  // password field' (content.js) also contain the word "password" but are
+  // transient DOM/page-load issues, not a credentials rejection. Matching on
+  // a bare 'password' substring used to misclassify those as fatal and stop
+  // monitoring with a false "login rejected" message and no retry.
   const fatal =
-    r.includes('invalid') || r.includes('incorrect') || r.includes('password') ||
-    r.includes('locked') || r.includes('captcha') || r.includes('email or password');
+    r.includes('invalid email or password') || r.includes('incorrect') ||
+    r.includes('locked') || r.includes('captcha');
   if (fatal) {
     chrome.storage.local.set({ loginAttempts: 0 });
     if (r.includes('captcha')) {
