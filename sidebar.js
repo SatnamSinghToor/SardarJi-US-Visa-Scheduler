@@ -877,6 +877,9 @@ function updateStatus(monitoring, config) {
   var stopBtn = $('stopBtn');
 
   lastMonitoring = !!monitoring;
+  // Raw processing signal for the heartbeat: beat only while actually
+  // monitoring, independent of which colour the current log line implies.
+  if (document.body) document.body.setAttribute('data-monitoring', lastMonitoring ? 'true' : 'false');
   if (monitoring) {
     if (startBtn) startBtn.disabled = true;
     if (stopBtn) stopBtn.disabled = false;

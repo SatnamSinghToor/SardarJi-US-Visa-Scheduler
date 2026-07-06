@@ -75,13 +75,21 @@ h1 {
   background: #313244;   /* neutral box; situation is shown via the status text colour */
 }
 
+/* The status indicator is a small heart instead of a plain dot. It only beats
+   while something is actually happening (monitoring/logging in/booked/etc.);
+   at idle it sits still. Its colour always changes with the situation. */
 #status-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
   display: inline-block;
-  flex: 0 0 auto;      /* never shrink the dot */
-  background: #6c7086; /* default; overridden per situation below */
+  flex: 0 0 auto;      /* never shrink */
+  font-size: 20px;
+  line-height: 1;
+  color: #6c7086;       /* default; overridden per situation below */
+}
+/* Beat only while the extension is actually processing (monitoring running) —
+   not at idle, and not once it's stopped (booked, errored, no credentials...),
+   no matter what colour that situation is shown in. */
+body[data-monitoring="true"] #status-dot {
+  animation: heartbeat 1.4s ease-in-out infinite;
 }
 
 /* Keep the status line to a single row: long text is clipped with an ellipsis
@@ -95,17 +103,12 @@ h1 {
   text-overflow: ellipsis;
 }
 
-body[data-status="idle"] #status-dot { background: #6c7086; }
-body[data-status="active"] #status-dot { background: #a6e3a1; animation: pulse 1.5s infinite; }
-body[data-status="logging-in"] #status-dot { background: #89b4fa; animation: pulse 1s infinite; }
-body[data-status="error"] #status-dot { background: #f38ba8; }
-body[data-status="success"] #status-dot { background: #a6e3a1; animation: pulse 1.5s infinite; }
-body[data-status="warn"] #status-dot { background: #f9e2af; animation: pulse 1.5s infinite; }
-
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
-}
+body[data-status="idle"] #status-dot       { color: #6c7086; }
+body[data-status="active"] #status-dot     { color: #a6e3a1; }
+body[data-status="logging-in"] #status-dot { color: #89b4fa; }
+body[data-status="error"] #status-dot      { color: #f38ba8; }
+body[data-status="success"] #status-dot    { color: #a6e3a1; }
+body[data-status="warn"] #status-dot       { color: #f9e2af; }
 
 /* Booking celebration */
 .celebration {
@@ -228,6 +231,7 @@ body[data-status="warn"] #status-dot { background: #f9e2af; animation: pulse 1.5
   letter-spacing: 0.5px;
   margin-bottom: 6px;
 }
+
 
 .section {
   margin-bottom: 6px;
@@ -590,6 +594,18 @@ body::-webkit-scrollbar-thumb {
   font-weight: 600;
   margin-bottom: 8px;
   padding: 4px 0;
+}
+
+/* Heartbeat — a pulsing heart + "last check N ago", shown while monitoring so
+   you can see at a glance the extension is alive and still ticking. */
+/* Heartbeat badge — sits to the right of the "Account" header, only shown
+   while monitoring, as a live "still alive & ticking" signal. Bigger and
+   bolder now that it's a compact side badge instead of a full-width row. */
+/* Used by the #status-dot heart (always beating; colour set per situation above). */
+@keyframes heartbeat {
+  0%, 45%, 100% { transform: scale(1); }
+  15% { transform: scale(1.18); }
+  30% { transform: scale(1.08); }
 }
 
 /* Slot history */
