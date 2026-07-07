@@ -744,7 +744,7 @@
     }
     log('Booking ' + date + '...');
     const scheduleId = config.scheduleId || findScheduleId(config);
-    if (!scheduleId) { log('No schedule ID'); return; }
+    if (!scheduleId) { log('No schedule ID'); done(0); return; }
 
     try {
       // Get times
@@ -783,8 +783,15 @@
       // CSRF token from the live page, so nothing is guessed. Falls back to the
       // DOM flow below if it can't confirm success, so a booking is never lost.
       if (config.directApi !== false) {
-        const booked = await directBook(config, date, time, scheduleId);
-        if (booked) return;
+        const result = await directBook(config, date, time, scheduleId);
+        if (result === true) return;
+        // 'rate-limited' / 'login' are definitive outcomes, not "inconclusive" —
+        // falling back to the DOM form here would just repeat the same failure
+        // (or, for rate-limiting, hammer an already-throttled server again).
+        // Report them exactly like checkSlots does so the background applies
+        // the same backoff / re-login handling either path would get.
+        if (result === 'rate-limited') { done(0, 'rate-limited'); return; }
+        if (result === 'login') { done(0, 'login'); return; }
         log('Direct API not confirmed — using the form as fallback.');
       }
 
@@ -812,9 +819,13 @@
 
   // Direct API booking: POST the appointment form straight to the server instead
   // of driving the DOM. Both new bookings and reschedules use the same endpoint
-  // (submitting an earlier date IS the reschedule). Returns true only when the
-  // server confirms the booking; returns false on any doubt so the caller can
-  // fall back to the slower but proven DOM flow. Never throws.
+  // (submitting an earlier date IS the reschedule). Never throws. Returns:
+  //   true          — the server confirmed the booking.
+  //   false         — inconclusive; the caller should fall back to the DOM flow.
+  //   'rate-limited'— the server 429'd; a definitive outcome, NOT worth retrying
+  //                   via the DOM form (which would just get throttled too).
+  //   'login'       — the session was gone; also definitive, needs a re-login,
+  //                   not another booking attempt.
   async function directBook(config, date, time, scheduleId) {
     const t0 = (self.performance || Date).now();
     // A booking must not fire without a target facility.
@@ -837,7 +848,11 @@
         credentials: 'same-origin',
         headers: { 'Accept': 'text/html,application/xhtml+xml' }
       });
-      if (!pageResp.ok || pageResp.url.includes('/users/sign_in')) return false;
+      if (pageResp.url.includes('/users/sign_in')) {
+        log('Direct API: session lost loading the form — re-login needed.');
+        return 'login';
+      }
+      if (!pageResp.ok) return false;
       if (aborted) return false;
       const doc = new DOMParser().parseFromString(await pageResp.text(), 'text/html');
       const form = doc.querySelector('form#appointment-form') ||
@@ -850,10 +865,16 @@
       //    drop anything required.
       const params = new URLSearchParams();
       form.querySelectorAll('input[name], select[name], textarea[name]').forEach((el) => {
+        if (!el.name || el.disabled) return;   // browsers never submit these either
         const type = (el.getAttribute('type') || '').toLowerCase();
-        if (type === 'submit' || type === 'button' || type === 'file') return;
+        if (type === 'submit' || type === 'button' || type === 'file' || type === 'reset' || type === 'image') return;
         if ((type === 'checkbox' || type === 'radio') && !el.checked) return;
-        params.set(el.name, el.value != null ? el.value : '');
+        // append (not set): Rails array fields (name="foo[]") can legitimately
+        // have several checked checkboxes sharing one name — set() would silently
+        // keep only the last and drop the rest. Our own facility/date/time values
+        // are written with set() below, which still correctly replaces whatever
+        // this loop harvested for those specific keys.
+        params.append(el.name, el.value != null ? el.value : '');
       });
 
       // 3. Set our target slot. Prefer the form's own field name if present,
@@ -892,8 +913,26 @@
         },
         body: params.toString()
       }, 12000);
-      const body = ((await resp.text()) || '').toLowerCase();
       const ms = Math.round((self.performance || Date).now() - t0);
+
+      // Rate-limited and session-lost are both definitive outcomes — check them
+      // before spending time parsing the body, and before the generic !ok check
+      // below (a 429 isn't "ok" either, but it needs its own distinct handling).
+      if (resp.status === 429) {
+        log('Direct API rate limited (429, ' + ms + 'ms) — backing off.');
+        chrome.runtime.sendMessage({ type: 'RATE_LIMITED' });
+        return 'rate-limited';
+      }
+      if (resp.url.includes('/users/sign_in')) {
+        log('Direct API: session lost mid-booking (' + ms + 'ms) — re-login needed.');
+        return 'login';
+      }
+      if (!resp.ok) {
+        log('Direct API server error ' + resp.status + ' (' + ms + 'ms) — falling back to form.');
+        return false;
+      }
+
+      const body = ((await resp.text()) || '').toLowerCase();
 
       // Success requires an EXPLICIT confirmation on the page — never infer it
       // from "the URL no longer says /appointment", because a FAILED booking
@@ -953,6 +992,18 @@
       log('Verifying booking result on new page...');
       delay(400 + Math.random() * 400).then(() => finalizeBooking(state));
     }
+    else {
+      // Landed on a page that doesn't match what this booking step expected
+      // (e.g. the session dropped mid-fill, or the site showed an interstitial
+      // instead of navigating to /appointment). None of the branches above ran,
+      // so nothing would ever call done()/report BOOKING_RESULT — bookingState
+      // would sit in storage forever and monitoring would silently freeze with
+      // no error, no re-login, no next check. Abandon the stale booking instead
+      // so the background reschedules and the normal page-detection flow
+      // (re-login etc.) can recover on the next check.
+      log('Booking flow interrupted (unexpected page for step "' + state.step + '") — abandoning booking, resuming monitoring.');
+      abortBooking('unexpected page for step ' + state.step);
+    }
   }
 
   // Abandon the current booking and let monitoring keep looking for slots.
@@ -992,8 +1043,11 @@
 
       if (!clickDay(dy, yr, mo - 1)) {
         // The date was taken between finding it and booking it — keep monitoring.
+        // abortBooking() already reports BOOKING_RESULT(false), which makes the
+        // background reschedule the next check — an extra done() here would
+        // double-report the same event (redundant CHECK_COMPLETE, inflated
+        // stats.checks, and a second scheduleNext() racing the first).
         abortBooking('date ' + state.date + ' no longer in calendar');
-        done(0);
         return;
       }
       log('Date clicked: ' + state.date);
@@ -1009,8 +1063,8 @@
       const realTimes = Array.from(timeSelect.options).map(o => o.value).filter(Boolean);
       if (realTimes.length === 0) {
         // No times left for this date — slot taken. Keep monitoring.
+        // (see the clickDay branch above for why done() isn't also called here)
         abortBooking('no times left for ' + state.date);
-        done(0);
         return;
       }
       // Prefer the exact time we found, else the best match in the preferred window.
