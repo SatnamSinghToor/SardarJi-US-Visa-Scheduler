@@ -1282,6 +1282,15 @@ function handleBookingResult(data) {
 
 // ==================== UTILS ====================
 
+// Tracks the pending offscreen-document teardown so a second alert arriving
+// before the first one closes (e.g. slot-found immediately followed by a
+// booked alert once auto-book completes) pushes the close-out later instead
+// of racing it — without this, whichever alert's 5s timer was scheduled
+// FIRST would close the document while a later, still-playing alert's sound
+// gets cut off (or its own closeDocument() call just errors on an
+// already-closed document, silently swallowed by the catch below).
+let closeOffscreenTimer = null;
+
 async function playSound(force) {
   try {
     if (!force) {
@@ -1295,7 +1304,11 @@ async function playSound(force) {
       });
     }
     chrome.runtime.sendMessage({ type: 'PLAY_SOUND' });
-    setTimeout(() => { chrome.offscreen.closeDocument().catch(() => {}); }, 5000);
+    if (closeOffscreenTimer) clearTimeout(closeOffscreenTimer);
+    closeOffscreenTimer = setTimeout(() => {
+      closeOffscreenTimer = null;
+      chrome.offscreen.closeDocument().catch(() => {});
+    }, 5000);
   } catch (e) {}
 }
 

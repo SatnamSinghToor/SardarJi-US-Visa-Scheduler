@@ -21,4 +21,11 @@ function playAlert() {
     osc.stop(t + 0.3);
     t += 0.35;
   }
+  // Release the context once the tone sequence finishes instead of leaking it.
+  // PLAY_SOUND can fire more than once before the offscreen document is torn
+  // down — e.g. a slot-found alert immediately followed by a booked alert once
+  // auto-book completes — and each call used to leave its AudioContext open
+  // for the rest of the document's life.
+  const totalMs = (freqs.length - 1) * 350 + 300 + 50;
+  setTimeout(() => { ctx.close().catch(() => {}); }, totalMs);
 }
