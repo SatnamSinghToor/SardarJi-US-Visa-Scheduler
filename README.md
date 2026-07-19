@@ -438,8 +438,6 @@ Key content-script commands:
 
 ## Important notes & disclaimer
 
-- **Terms of Service.** Automating `usvisa-info.com` may violate its terms. Aggressive intervals can get your account or IP temporarily blocked. Use at your own risk on your own account.
-- **Use a sensible interval.** Very low check intervals increase block risk and server load.
 - **CAPTCHA cannot be solved automatically.** Pause → manual login → Resume.
 - **Canada / en-ca only** in the current build (facility IDs and paths are hard-coded for that site).
 - This project is for **educational and personal** use. You are solely responsible for compliance with the site’s Terms of Service and applicable laws. The authors accept no liability for how it is used.
