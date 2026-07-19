@@ -45,8 +45,7 @@ function statusClassFor(monitoring, line) {
 function applyStatusColor() {
   var txt = $('status-text');
   var cls = statusClassFor(lastMonitoring, latestLogLine);
-  // The status box itself stays neutral; the situation glow is a coloured frame
-  // around the WHOLE extension, driven by data-status on <body>.
+  // Situation colour is driven by data-status on <body> (status text/heart, etc.).
   if (document.body) document.body.setAttribute('data-status', cls);
   if (txt) txt.textContent = latestLogLine || (lastMonitoring ? 'Monitoring...' : 'Idle');
 }
@@ -407,7 +406,7 @@ function wireResumeCaptcha() {
     btn.textContent = 'Resuming...';
     chrome.runtime.sendMessage({ type: 'RESUME_MONITORING' }, function() {
       chrome.storage.local.get(['monitoring', 'config', 'pausedState'], function(d) {
-        updateStatus(d.monitoring, d.config);
+        updateStatus(d.monitoring, d.config, d.pausedState);
         updateCaptchaBanner(d.pausedState);
         btn.disabled = false;
         btn.textContent = 'RESUME MONITORING';
@@ -604,21 +603,26 @@ function wireStartButton() {
 }
 
 // Shared pre-start step: validate credentials, clear leftover celebration,
-// save credentials. Returns null if validation failed.
+// save credentials. Returns a Promise that resolves with { email, password }
+// only AFTER storage has finished writing (so START_MONITORING never races
+// an empty credentials read in the background). Resolves null if validation fails.
 function prepareStart() {
   var email = (($('email') || {}).value || '').trim();
   var password = (($('password') || {}).value || '').trim();
-  if (!email || !password) { alert('Please enter email and password'); return null; }
+  if (!email || !password) { alert('Please enter email and password'); return Promise.resolve(null); }
 
   // Starting a fresh search — hide any leftover celebration from a prior run.
   var celebration = $('bookingCelebration');
   if (celebration) celebration.style.display = 'none';
   chrome.storage.local.remove('lastBooking');
 
-  chrome.storage.local.set({
-    credentials: { email: email, password: password }
+  return new Promise(function(resolve) {
+    chrome.storage.local.set({
+      credentials: { email: email, password: password }
+    }, function() {
+      resolve({ email: email, password: password });
+    });
   });
-  return { email: email, password: password };
 }
 
 // Merge the primary facility with the Advanced multi-facility selection.
@@ -647,29 +651,31 @@ function startNewBooking() {
   if (dateFrom > dateTo) { alert('From date must be before To date'); return; }
   // No lower limit — fractional minutes allowed.
 
-  if (!prepareStart()) return;
+  prepareStart().then(function(creds) {
+    if (!creds) return;
 
-  chrome.storage.local.get(['config'], function(stored) {
-    var oldConfig = stored.config || {};
-    var facilities = buildFacilityList(oldConfig, facility);
+    chrome.storage.local.get(['config'], function(stored) {
+      var oldConfig = stored.config || {};
+      var facilities = buildFacilityList(oldConfig, facility);
 
-    var config = {
-      mode: 'new',
-      facilities: facilities,
-      facilityId: facilities[0].id,
-      facilityName: facilities.map(function(f) { return f.name; }).join(', '),
-      scheduleId: oldConfig.scheduleId || null,
-      dateFrom: dateFrom,
-      dateTo: dateTo,
-      intervalMin: minInt,
-      intervalMax: Math.max(maxInt, minInt),
-      autoBook: autoBook,
-      timeFrom: ($('timeFrom') || {}).value || oldConfig.timeFrom || '',
-      timeTo: ($('timeTo') || {}).value || oldConfig.timeTo || ''
-    };
+      var config = {
+        mode: 'new',
+        facilities: facilities,
+        facilityId: facilities[0].id,
+        facilityName: facilities.map(function(f) { return f.name; }).join(', '),
+        scheduleId: oldConfig.scheduleId || null,
+        dateFrom: dateFrom,
+        dateTo: dateTo,
+        intervalMin: minInt,
+        intervalMax: Math.max(maxInt, minInt),
+        autoBook: autoBook,
+        timeFrom: ($('timeFrom') || {}).value || oldConfig.timeFrom || '',
+        timeTo: ($('timeTo') || {}).value || oldConfig.timeTo || ''
+      };
 
-    chrome.runtime.sendMessage({ type: 'START_MONITORING', config: config }, function() {
-      updateStatus(true, config);
+      chrome.runtime.sendMessage({ type: 'START_MONITORING', config: config }, function() {
+        updateStatus(true, config);
+      });
     });
   });
 }
@@ -705,43 +711,47 @@ function startReschedule() {
     if (toDate >= bookedDate) { alert('Date To must be before your booked date'); return; }
   }
 
-  if (!prepareStart()) return;
+  prepareStart().then(function(creds) {
+    if (!creds) return;
 
-  chrome.storage.local.set({
-    reschedule: {
-      facilityId: facility,
-      bookedDate: bookedDate,
-      fromDate: fromDate,
-      toDate: toDate,
-      intervalMin: minInt,
-      intervalMax: maxInt,
-      autoBook: autoBook
-    }
-  });
+    // Persist reschedule prefs, then read config and start — only after
+    // credentials (and these prefs) are fully written to storage.
+    chrome.storage.local.set({
+      reschedule: {
+        facilityId: facility,
+        bookedDate: bookedDate,
+        fromDate: fromDate,
+        toDate: toDate,
+        intervalMin: minInt,
+        intervalMax: maxInt,
+        autoBook: autoBook
+      }
+    }, function() {
+      chrome.storage.local.get(['config'], function(stored) {
+        var oldConfig = stored.config || {};
+        var facilities = buildFacilityList(oldConfig, facility);
 
-  chrome.storage.local.get(['config'], function(stored) {
-    var oldConfig = stored.config || {};
-    var facilities = buildFacilityList(oldConfig, facility);
+        var config = {
+          mode: 'reschedule',
+          bookedDate: bookedDate || null,
+          facilities: facilities,
+          facilityId: facilities[0].id,
+          facilityName: facilities.map(function(f) { return f.name; }).join(', '),
+          scheduleId: oldConfig.scheduleId || null,
+          dateFrom: fromDate,
+          dateTo: toDate,
+          intervalMin: minInt,
+          intervalMax: Math.max(maxInt, minInt),
+          autoBook: autoBook,
+          timeFrom: ($('timeFrom') || {}).value || oldConfig.timeFrom || '',
+          timeTo: ($('timeTo') || {}).value || oldConfig.timeTo || ''
+        };
 
-    var config = {
-      mode: 'reschedule',
-      bookedDate: bookedDate || null,
-      facilities: facilities,
-      facilityId: facilities[0].id,
-      facilityName: facilities.map(function(f) { return f.name; }).join(', '),
-      scheduleId: oldConfig.scheduleId || null,
-      dateFrom: fromDate,
-      dateTo: toDate,
-      intervalMin: minInt,
-      intervalMax: Math.max(maxInt, minInt),
-      autoBook: autoBook,
-      timeFrom: ($('timeFrom') || {}).value || oldConfig.timeFrom || '',
-      timeTo: ($('timeTo') || {}).value || oldConfig.timeTo || ''
-    };
-
-    chrome.runtime.sendMessage({ type: 'START_MONITORING', config: config }, function() {
-      updateStatus(true, config);
-      if (!bookedDate) updateBookedDateStatus('pending');
+        chrome.runtime.sendMessage({ type: 'START_MONITORING', config: config }, function() {
+          updateStatus(true, config);
+          if (!bookedDate) updateBookedDateStatus('pending');
+        });
+      });
     });
   });
 }
@@ -860,7 +870,7 @@ function loadSavedData() {
       var te = $('telegramEnabled');
       if (tf && te) tf.style.display = te.checked ? 'block' : 'none';
 
-      updateStatus(data.monitoring, data.config);
+      updateStatus(data.monitoring, data.config, data.pausedState);
       updateStats(data.stats);
       updateLog(data.log);
       updateSlotHistory(data.slotHistory);
@@ -872,7 +882,48 @@ function loadSavedData() {
 }
 
 // ===== UI updates =====
-function updateStatus(monitoring, config) {
+
+// Login fields only when the user can change / re-enter credentials:
+// not monitoring, or CAPTCHA pause (may need to fix email/password before Resume).
+// Uses CSS class collapse (not display:none) so slide/fade animation can run.
+var accountVisible = null; // tri-state: null = first paint (no anim)
+
+function updateAccountVisibility(monitoring, pausedState) {
+  var el = $('accountSection');
+  if (!el) return;
+  var needLogin = !monitoring || (pausedState && pausedState.reason === 'captcha');
+
+  // First paint / same state: set class without re-triggering animation.
+  if (accountVisible === needLogin) return;
+  var firstPaint = accountVisible === null;
+  accountVisible = needLogin;
+
+  if (needLogin) {
+    el.classList.remove('is-collapsed');
+    if (!firstPaint) {
+      el.classList.remove('is-animating');
+      // Force reflow so re-adding the class restarts the keyframe.
+      void el.offsetWidth;
+      el.classList.add('is-animating');
+      el.classList.add('is-expanding');
+      el.classList.remove('is-collapsing');
+    }
+  } else {
+    if (firstPaint) {
+      el.classList.add('is-collapsed');
+    } else {
+      el.classList.remove('is-expanding');
+      el.classList.add('is-animating', 'is-collapsing');
+      // After collapse animation, keep it fully collapsed (height 0).
+      window.setTimeout(function() {
+        if (!accountVisible) el.classList.add('is-collapsed');
+        el.classList.remove('is-collapsing', 'is-animating');
+      }, 380);
+    }
+  }
+}
+
+function updateStatus(monitoring, config, pausedState) {
   var startBtn = $('startBtn');
   var stopBtn = $('stopBtn');
 
@@ -890,6 +941,7 @@ function updateStatus(monitoring, config) {
   // Colour + text now come from the situation (latest log line), not a fixed
   // active/idle background.
   applyStatusColor();
+  updateAccountVisibility(monitoring, pausedState);
 }
 
 function updateStats(stats) {
@@ -960,7 +1012,7 @@ function wireJumpToBottom() {
 function startAutoRefresh() {
   setInterval(function() {
     chrome.storage.local.get(['monitoring', 'stats', 'log', 'lastBooking', 'config', 'reschedule', 'pausedState', 'slotHistory', 'nextCheckAt', 'noBookingAlert'], function(data) {
-      updateStatus(data.monitoring, data.config);
+      updateStatus(data.monitoring, data.config, data.pausedState);
       updateStats(data.stats);
       updateLog(data.log);
       updateSlotHistory(data.slotHistory);

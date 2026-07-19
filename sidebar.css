@@ -73,6 +73,21 @@ h1 {
   font-weight: 600;
   font-size: 12px;
   background: #313244;   /* neutral box; situation is shown via the status text colour */
+  transition: background 0.3s ease, box-shadow 0.35s ease;
+}
+
+body[data-status="active"] #status-bar,
+body[data-status="success"] #status-bar {
+  box-shadow: 0 0 0 1px rgba(166, 227, 161, 0.35);
+}
+body[data-status="logging-in"] #status-bar {
+  box-shadow: 0 0 0 1px rgba(137, 180, 250, 0.4);
+}
+body[data-status="error"] #status-bar {
+  box-shadow: 0 0 0 1px rgba(243, 139, 168, 0.4);
+}
+body[data-status="warn"] #status-bar {
+  box-shadow: 0 0 0 1px rgba(249, 226, 175, 0.4);
 }
 
 /* The status indicator is a small heart instead of a plain dot. It only beats
@@ -84,6 +99,7 @@ h1 {
   font-size: 20px;
   line-height: 1;
   color: #6c7086;       /* default; overridden per situation below */
+  transition: color 0.3s ease, transform 0.2s ease;
 }
 /* Beat only while the extension is actually processing (monitoring running) —
    not at idle, and not once it's stopped (booked, errored, no credentials...),
@@ -101,7 +117,15 @@ body[data-monitoring="true"] #status-dot {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: color 0.3s ease;
 }
+
+body[data-status="idle"] #status-text       { color: #a6adc8; }
+body[data-status="active"] #status-text     { color: #a6e3a1; }
+body[data-status="logging-in"] #status-text { color: #89b4fa; }
+body[data-status="error"] #status-text      { color: #f38ba8; }
+body[data-status="success"] #status-text    { color: #a6e3a1; }
+body[data-status="warn"] #status-text       { color: #f9e2af; }
 
 body[data-status="idle"] #status-dot       { color: #6c7086; }
 body[data-status="active"] #status-dot     { color: #a6e3a1; }
@@ -223,6 +247,62 @@ body[data-status="warn"] #status-dot       { color: #f9e2af; }
   margin-bottom: 6px;
 }
 
+/* Account block: slide + fade when monitoring starts / stops.
+   display:none is avoided so the transition can run. */
+#accountSection {
+  overflow: hidden;
+  transform-origin: top center;
+  max-height: 320px;
+  opacity: 1;
+  transition:
+    max-height 0.38s cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 0.32s ease,
+    margin 0.38s ease,
+    padding 0.38s ease,
+    border-color 0.3s ease,
+    transform 0.38s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+#accountSection.is-collapsed {
+  max-height: 0 !important;
+  opacity: 0;
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-color: transparent;
+  transform: translateY(-6px) scaleY(0.96);
+  pointer-events: none;
+}
+
+#accountSection.is-collapsing {
+  max-height: 0;
+  opacity: 0;
+  margin-bottom: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-color: transparent;
+  transform: translateY(-8px) scaleY(0.94);
+  pointer-events: none;
+}
+
+#accountSection.is-expanding {
+  animation: account-expand 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes account-expand {
+  from {
+    opacity: 0;
+    max-height: 0;
+    transform: translateY(-10px) scaleY(0.92);
+  }
+  to {
+    opacity: 1;
+    max-height: 320px;
+    transform: translateY(0) scaleY(1);
+  }
+}
+
 .section-header {
   font-size: 11px;
   font-weight: 700;
@@ -231,6 +311,19 @@ body[data-status="warn"] #status-dot       { color: #f9e2af; }
   letter-spacing: 0.5px;
   margin-bottom: 6px;
 }
+
+.hint {
+  font-size: 10px;
+  color: #a6adc8;
+  line-height: 1.4;
+  margin-bottom: 6px;
+}
+
+.hint strong {
+  color: #cdd6f4;
+  font-weight: 600;
+}
+
 
 
 .section {
@@ -425,15 +518,30 @@ select:focus, input:focus {
   cursor: pointer;
   letter-spacing: 0.5px;
   font-family: inherit;
+  transition: background 0.25s ease, color 0.25s ease, transform 0.15s ease, box-shadow 0.25s ease, opacity 0.25s ease;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .btn.start { background: #a6e3a1; color: #1e1e2e; }
-.btn.start:hover { background: #94d990; }
+.btn.start:hover:not(:disabled) { background: #94d990; box-shadow: 0 0 12px rgba(166, 227, 161, 0.35); }
 .btn.start:disabled { background: #45475a; color: #6c7086; cursor: default; }
 
 .btn.stop { background: #f38ba8; color: #1e1e2e; }
-.btn.stop:hover { background: #e87a99; }
+.btn.stop:hover:not(:disabled) { background: #e87a99; box-shadow: 0 0 12px rgba(243, 139, 168, 0.35); }
 .btn.stop:disabled { background: #45475a; color: #6c7086; cursor: default; }
+
+/* Soft glow pulse on the active control while monitoring */
+body[data-monitoring="true"] .btn.stop:not(:disabled) {
+  animation: stop-ready 2s ease-in-out infinite;
+}
+
+@keyframes stop-ready {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(243, 139, 168, 0); }
+  50%      { box-shadow: 0 0 10px 1px rgba(243, 139, 168, 0.45); }
+}
 
 .btn-save {
   background: #89b4fa;
@@ -562,6 +670,18 @@ body::-webkit-scrollbar-thumb {
   border-radius: 8px;
   padding: 8px 10px;
   margin-bottom: 8px;
+  animation: banner-slide-in 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes banner-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .captcha-banner-text {

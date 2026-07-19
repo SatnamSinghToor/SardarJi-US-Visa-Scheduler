@@ -530,21 +530,27 @@
     return null;
   }
 
+  // When a preferred window is set, only times inside it are returned (may be
+  // empty). Do NOT fall back to all times — that used to book e.g. 15:30 when
+  // the user only wanted 09:00–11:00. No preference configured → all times.
   function filterTimesByPreference(times, config) {
     if (!config || (!config.timeFrom && !config.timeTo)) return times;
     const from = config.timeFrom ? timeToMinutes(config.timeFrom) : 0;
     const to = config.timeTo ? timeToMinutes(config.timeTo) : 24 * 60;
     if (from == null || to == null) return times;
-    const filtered = times.filter((t) => {
+    return times.filter((t) => {
       const m = timeToMinutes(t);
       return m != null && m >= from && m <= to;
     });
-    return filtered.length ? filtered : times;
   }
 
   function pickPreferredTime(times, config) {
     const pool = filterTimesByPreference(times, config);
     return pool[0] || null;
+  }
+
+  function hasTimePreference(config) {
+    return !!(config && (config.timeFrom || config.timeTo));
   }
 
   // ==================== SLOT CHECK ====================
@@ -622,9 +628,10 @@
 
         // Session expired: the server often answers the JSON request by
         // redirecting to the sign-in page (sometimes as HTTP 200 with HTML,
-        // not a 401). Detect that and trigger re-login instead of failing
-        // silently on a JSON parse error.
-        if (resp.url.includes('/users/sign_in') || resp.redirected) {
+        // not a 401). Only treat the final URL as login — any redirect
+        // (trailing slash, http→https, CDN hop) used to false-trigger a full
+        // cookie clear + re-login mid-monitor.
+        if (resp.url.includes('/users/sign_in')) {
           log('Session expired (redirected to login). Re-login needed.');
           done(0, 'login');
           return;
@@ -1067,11 +1074,23 @@
         abortBooking('no times left for ' + state.date);
         return;
       }
-      // Prefer the exact time we found, else the best match in the preferred window.
+      // Prefer the exact time we found (if still listed and in-window), else the
+      // best match in the preferred window. Never fall back to an out-of-window
+      // time when the user set a preference — that used to book afternoon slots
+      // for a morning-only preference.
       const inWindow = filterTimesByPreference(realTimes, config);
-      const chosen = realTimes.indexOf(state.time) !== -1
-        ? state.time
-        : (inWindow[0] || realTimes[0]);
+      let chosen = null;
+      if (state.time && realTimes.indexOf(state.time) !== -1) {
+        // Keep the found time only if it still satisfies the preference (or none set).
+        if (!hasTimePreference(config) || inWindow.indexOf(state.time) !== -1) {
+          chosen = state.time;
+        }
+      }
+      if (!chosen) chosen = inWindow[0] || (!hasTimePreference(config) ? realTimes[0] : null);
+      if (!chosen) {
+        abortBooking('no times in preferred window for ' + state.date);
+        return;
+      }
       timeSelect.value = chosen;
       state.time = chosen;
       timeSelect.dispatchEvent(new Event('change', { bubbles: true }));
@@ -1152,29 +1171,43 @@
   // Verify the booking result on whatever page we're currently on and report
   // it exactly once. Clears bookingState first so a stray extra page load
   // can't re-report the same result.
+  //
+  // Success requires an EXPLICIT confirmation on the page (same rule as
+  // directBook). Never treat "no clear failure text" as booked — that used
+  // to stop monitoring with a false "BOOKED!" after an ambiguous confirm.
   async function finalizeBooking(state) {
     chrome.storage.local.remove('bookingState');
 
     const body = (document.body && document.body.innerText || '').toLowerCase();
+    const booked = pageIndicatesBooked();
     const failed =
-      (body.includes('no longer available') || body.includes('not available') ||
-       body.includes('could not') || body.includes('try again') ||
-       !!document.querySelector('.alert-danger, .flash-error')) &&
-      !pageIndicatesBooked();
+      body.includes('no longer available') || body.includes('not available') ||
+      body.includes('could not') || body.includes('try again') ||
+      !!document.querySelector('.alert-danger, .flash-error');
 
-    if (failed) {
-      log('Confirmation failed — slot likely taken. Resuming monitoring.');
-      chrome.runtime.sendMessage({
-        type: 'BOOKING_RESULT',
-        data: { success: false, reason: 'slot taken at confirm', date: state.date, time: state.time, facility: state.facilityName }
-      });
-    } else {
+    if (booked && !failed) {
       log('BOOKED! ' + state.date + ' ' + state.time);
       chrome.runtime.sendMessage({
         type: 'BOOKING_RESULT',
         data: { success: true, date: state.date, time: state.time, facility: state.facilityName }
       });
+      return;
     }
+
+    const reason = failed ? 'slot taken at confirm' : 'booking not confirmed on page';
+    log(failed
+      ? 'Confirmation failed — slot likely taken. Resuming monitoring.'
+      : 'Booking not confirmed (no success text on page). Resuming monitoring.');
+    chrome.runtime.sendMessage({
+      type: 'BOOKING_RESULT',
+      data: {
+        success: false,
+        reason: reason,
+        date: state.date,
+        time: state.time,
+        facility: state.facilityName
+      }
+    });
   }
 
   // ==================== BOOKED-DATE DETECTION ====================

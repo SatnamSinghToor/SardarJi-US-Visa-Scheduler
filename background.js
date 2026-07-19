@@ -128,32 +128,55 @@ function openCleanLoginPage(reason) {
 }
 
 chrome.runtime.onInstalled.addListener((details) => {
-  chrome.storage.local.get(['credentials', 'config', 'schedule', 'telegram', 'notifications', 'log'], (existing) => {
-    var payload = {
-      monitoring: false,
-      config: existing.config || null,
-      credentials: existing.credentials || null,
-      schedule: existing.schedule || null,
-      telegram: existing.telegram || null,
-      notifications: existing.notifications || null,
-      stats: { checks: 0, slotsFound: 0, lastCheck: null },
-      bookingState: null,
-      sessionCleared: false,
-      loginClearInProgress: false,
-      loginInProgress: false,
-      freshLoginTabId: null
-    };
-    if (details.reason === 'install') {
-      payload.log = [];
-    } else {
-      payload.log = existing.log || [];
-      if (details.reason === 'update') {
-        addLog('Extension updated to v' + chrome.runtime.getManifest().version);
-      }
-    }
-    chrome.storage.local.set(payload);
+  // Fresh install: clean slate. Update/reload: keep monitoring, stats, config,
+  // credentials, log — only reset ephemeral login/booking flags so a mid-run
+  // extension reload no longer silently kills monitoring and wipes counters.
+  chrome.storage.local.get(
+    ['credentials', 'config', 'schedule', 'telegram', 'notifications', 'log', 'monitoring', 'stats', 'pausedState', 'manualSessionMode'],
+    (existing) => {
+      var isInstall = details.reason === 'install';
+      var payload = {
+        config: existing.config || null,
+        credentials: existing.credentials || null,
+        schedule: existing.schedule || null,
+        telegram: existing.telegram || null,
+        notifications: existing.notifications || null,
+        // Ephemeral flags — always safe to clear on install or update.
+        bookingState: null,
+        sessionCleared: false,
+        loginClearInProgress: false,
+        loginInProgress: false,
+        freshLoginTabId: null,
+        loginPagePrepared: false
+      };
 
-  });
+      if (isInstall) {
+        payload.monitoring = false;
+        payload.stats = { checks: 0, slotsFound: 0, lastCheck: null };
+        payload.log = [];
+        payload.pausedState = null;
+        payload.manualSessionMode = false;
+      } else {
+        payload.monitoring = !!existing.monitoring;
+        payload.stats = existing.stats || { checks: 0, slotsFound: 0, lastCheck: null };
+        payload.log = existing.log || [];
+        if (existing.pausedState) payload.pausedState = existing.pausedState;
+        if (existing.manualSessionMode) payload.manualSessionMode = existing.manualSessionMode;
+      }
+
+      chrome.storage.local.set(payload, () => {
+        if (details.reason === 'update') {
+          addLog('Extension updated to v' + chrome.runtime.getManifest().version);
+        }
+        // Alarms die when the service worker / extension reloads — put the
+        // check loop back if monitoring was still on.
+        if (payload.monitoring) {
+          addLog('Resumed after extension update/reload');
+          scheduleNext();
+        }
+      });
+    }
+  );
 });
 
 function restoreIfActive() {
@@ -531,8 +554,14 @@ function actuallySendLogin(tabId, credentials, attempt) {
         addLog('Content script not ready, retry ' + (attempt + 1) + '...');
         setTimeout(() => actuallySendLogin(tabId, credentials, attempt + 1), 2000);
       } else {
+        // Used to only clear loginInProgress and leave monitoring:true with no
+        // alarm and no further login — a dead hang. Treat as a transient login
+        // failure so handleLoginFailed restarts login (up to its retry cap) or
+        // stops cleanly with a reason instead of freezing the loop.
         addLog('Could not reach content script after retries.');
-        chrome.storage.local.set({ loginInProgress: false });
+        chrome.storage.local.set({ loginInProgress: false }, () => {
+          handleLoginFailed('Content script not reachable');
+        });
       }
     } else {
       addLog('Login command sent.');
@@ -628,26 +657,42 @@ function handlePageReady(msg, sender) {
     else if (msg.page === 'appointment') {
       if (sender.tab) triggerBookedDateDetection(sender.tab.id);
       addLog('On Appointment page (calendar ready).');
-      const m = msg.url.match(/schedule\/(\d+)/);
-      if (m) {
-        chrome.storage.local.get(['config'], (d) => {
-          const c = d.config || {};
-          const wasNew = c.scheduleId !== m[1];
-          c.scheduleId = m[1];
-          chrome.storage.local.set({ config: c }, () => {
-            addLog('Schedule ID: ' + m[1]);
-            // Only start loop if not already running
-            chrome.alarms.get('check-slots', (a) => {
-              if (!a) {
-                addLog('Starting monitor loop...');
-                beginMonitoringLoop();
-              } else {
-                addLog('Monitor loop already running.');
-              }
-            });
+      const m = msg.url && msg.url.match(/schedule\/(\d+)/);
+      chrome.storage.local.get(['config'], (d) => {
+        const c = d.config || {};
+        const fromUrl = m ? m[1] : null;
+        const scheduleId = fromUrl || c.scheduleId || null;
+
+        const startLoopIfNeeded = () => {
+          chrome.alarms.get('check-slots', (a) => {
+            if (!a) {
+              addLog('Starting monitor loop...');
+              beginMonitoringLoop();
+            } else {
+              addLog('Monitor loop already running.');
+            }
           });
-        });
-      }
+        };
+
+        if (fromUrl) {
+          c.scheduleId = fromUrl;
+          chrome.storage.local.set({ config: c }, () => {
+            addLog('Schedule ID: ' + fromUrl);
+            startLoopIfNeeded();
+          });
+        } else if (scheduleId) {
+          // URL shape lacked schedule/<id> but config already has one — still
+          // start monitoring (used to hang forever with no loop).
+          addLog('Schedule ID from config: ' + scheduleId);
+          startLoopIfNeeded();
+        } else if (sender.tab) {
+          // No ID anywhere — try to discover it from the page, same as logged-in.
+          addLog('No schedule ID on appointment page — finding schedule...');
+          ensureScheduleAndMonitor(sender.tab);
+        } else {
+          addLog('No schedule ID and no tab — cannot start monitor loop.');
+        }
+      });
     }
     else if (msg.page === 'logged-in') {
       if (sender.tab) triggerBookedDateDetection(sender.tab.id);
