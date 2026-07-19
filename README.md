@@ -5,168 +5,448 @@
 <h1 align="center">SardarJi US Visa Scheduler</h1>
 
 <p align="center">
-  A Chromium extension that monitors U.S. visa appointment availability on
-  <code>ais.usvisa-info.com</code> (Canada&nbsp;/&nbsp;<code>en-ca</code>), logs in
-  automatically, alerts you the moment a slot opens in your date range, and can
+  Chromium extension that monitors U.S. visa appointment availability on
+  <code>ais.usvisa-info.com</code> (Canada · <code>en-ca</code>), logs in
+  automatically, alerts you when a slot opens in your date/time range, and can
   optionally book or reschedule it for you.
 </p>
 
 <p align="center">
-  <strong>Manifest V3</strong> · Works on Chrome, Edge, and Brave · Windows, macOS &amp; Linux
+  <strong>v1.3.6</strong> · Manifest V3 · Chrome · Edge · Brave · Windows · macOS · Linux
 </p>
 
 ---
 
-## Features
+## Table of contents
 
-- **Automated monitoring** — logs in with your saved credentials and checks for
-  open appointments at your chosen consulate(s) on a configurable interval.
-- **Schedule & Reschedule** — book a new appointment, or move an existing one to
-  an earlier date (only dates strictly before your current booking are ever
-  considered).
-- **Multi-facility** — watch several consulates at once; the earliest bookable
-  slot across all of them wins.
-- **Auto-book** — when a matching slot is confirmed bookable, it can complete the
-  booking automatically via a fast direct request, falling back to the standard
-  form flow if needed.
-- **Smart timing** — randomized check intervals and optional active-hours
-  windows (with a weekdays-only option) keep the traffic pattern reasonable.
-  A lightweight keep-alive ping fires between checks when the gap is long
-  enough that the site's session could otherwise time out.
-- **Resilient** — detects expired sessions and re-logs in on its own; backs off
-  adaptively on rate-limiting (30 → 60 → 120 → 240 min, easing back down once
-  checks succeed again); stops cleanly on invalid credentials or a CAPTCHA.
-- **CAPTCHA-safe resume** — if the site shows a CAPTCHA, monitoring pauses and
-  asks you to log in manually once; press **Resume** afterward and it picks
-  monitoring back up automatically.
-- **Alerts** — desktop notification, alert sound, and optional Telegram messages
-  on slot found / booked, plus an in-panel "booking celebration" banner.
-- **Slot history** — the last several detected slots (date, time, facility) are
-  kept in the side panel so you can see what opened up even after an alert
-  scrolls out of the log.
-- **Portable settings** — export and import your full configuration (including
-  credentials and preferences) as a JSON file.
-- **Update check** — the side panel quietly compares its version against the
-  GitHub repo and logs a note when a newer release is available (no
-  auto-update — you still download and reload manually).
+1. [What it does](#what-it-does)
+2. [Features (all functions)](#features-all-functions)
+3. [Supported facilities](#supported-facilities)
+4. [Installation](#installation)
+5. [Quick start](#quick-start)
+6. [Side panel UI](#side-panel-ui)
+7. [How monitoring works](#how-monitoring-works)
+8. [Login, session & CAPTCHA](#login-session--captcha)
+9. [Booking & reschedule logic](#booking--reschedule-logic)
+10. [Alerts & notifications](#alerts--notifications)
+11. [Settings export / import](#settings-export--import)
+12. [Updating](#updating)
+13. [Project structure](#project-structure)
+14. [Architecture (message flow)](#architecture-message-flow)
+15. [Privacy](#privacy)
+16. [Important notes & disclaimer](#important-notes--disclaimer)
+
+---
+
+## What it does
+
+| Mode | Purpose |
+|------|---------|
+| **Schedule** | Find and (optionally) book a **new** appointment in your date range. |
+| **Reschedule** | Find and (optionally) move an **existing** appointment to a **strictly earlier** date. |
+
+Both modes:
+
+- Open the official visa site in a browser tab
+- Sign in with credentials you store locally
+- Poll appointment day/time APIs on a randomized interval
+- Alert you (desktop / sound / Telegram) when a matching slot appears
+- Optionally complete the booking via a fast direct API path, with a form-based fallback
+
+---
+
+## Features (all functions)
+
+### Core monitoring
+
+| Function | Description |
+|----------|-------------|
+| **Auto login** | Fills email/password on the official sign-in page and submits like a normal user. |
+| **Page detection** | Detects login, groups, continue-actions, appointment calendar, and logged-in states. |
+| **Auto navigation** | After login, walks Groups → Continue → Schedule Appointment until the calendar is ready. |
+| **Schedule ID discovery** | Finds your `schedule/<id>` from the URL or page links and saves it for API checks. |
+| **Randomized interval** | Checks every **min–max seconds** (you set both). Each wait is random in that range. |
+| **Multi-facility watch** | Monitor several Canada consulates at once; earliest bookable slot across all wins. |
+| **Date range filter** | Only dates between **Date From** and **Date To** count. |
+| **Preferred time window** | Optional earliest/latest appointment **time of day**. When set, times outside the window are **never** booked or preferred (no silent fallback). |
+| **Peak / active hours** | Optional: only run checks inside one or two daily windows (e.g. 05:00–08:00 and 23:00–01:00). Windows can span midnight. |
+| **Weekdays only** | Optional: Mon–Fri only when peak hours are enabled. |
+| **Keep-alive** | If the next check is far enough away, a light same-origin GET keeps the site session from timing out (~20 min idle). |
+| **Session re-login** | Detects expired sessions (login URL / page) and re-logs in automatically. |
+| **Rate-limit backoff** | On HTTP 429: pause **30 → 60 → 120 → 240** minutes (doubles each consecutive strike). A successful check resets strikes. |
+| **Stop / abort** | **STOP** clears alarms, sets monitoring off, and aborts in-flight login/check/booking sequences. |
+| **Resume after reload** | Extension update or browser restart **keeps monitoring on** if it was running and reschedules the check loop. |
+
+### Schedule mode (new appointment)
+
+| Function | Description |
+|----------|-------------|
+| **Primary facility** | Choose Calgary, Halifax, Montreal, Ottawa, Quebec City, Toronto, or Vancouver. |
+| **Date From / To** | Acceptable appointment date window. |
+| **Check every / max (sec)** | Lower and upper bounds for random check delay. |
+| **Auto-book** | When a matching, bookable slot is found, booking starts automatically. |
+| **Alert-only** | Leave Auto-book off to only notify (desktop / sound / Telegram). |
+
+### Reschedule mode (earlier date only)
+
+| Function | Description |
+|----------|-------------|
+| **Facility** | Consulate for the existing appointment. |
+| **Currently booked date** | Auto-read from the visa site after login (field is read-only in the panel). |
+| **Date From / To** | Window for the *new* earlier date; booked date must fall **after** Date To. |
+| **Auto-reschedule** | Default on — books the earlier slot when found. |
+| **Hard rule** | Never moves the appointment to the same or a **later** date — only dates **strictly before** the current booking. |
+| **No booking guard** | If the account has no existing appointment to move, monitoring stops with a clear message (use **Schedule** instead). |
+
+### Booking engine
+
+| Function | Description |
+|----------|-------------|
+| **Days API check** | Fetches available days per facility (`appointment/days/...`). |
+| **Times API check** | Fetches times for the chosen day (`appointment/times/...`). |
+| **Bookable confirmation** | Only alerts/books after times exist for that day (slot is actually bookable). |
+| **Direct API book** | Fast path: posts the appointment form fields directly (CSRF-aware). |
+| **Form fallback** | If direct book fails, navigates the calendar UI (month/day/time selects) and confirms. |
+| **Time preference enforcement** | With a preferred window set, booking aborts rather than picking an out-of-window time. |
+| **Explicit success check** | Treats booking as success only when the page clearly indicates booked — never “no error ⇒ success”. |
+| **Mid-flow recovery** | If a booking was mid-way and the tab reloads, continuation resumes; if session hits login, stale booking state is cleared so re-login can proceed. |
+| **Deduped slot alerts** | Same date/facility is not spammed repeatedly in one monitoring run. |
+
+### Login resilience & CAPTCHA
+
+| Function | Description |
+|----------|-------------|
+| **Cookie / site data clear** | Fresh login can clear `usvisa-info.com` cookies/storage for a clean session. |
+| **Single visa tab** | Extra visa tabs are closed; one controlled tab is used for the flow. |
+| **Transient login retries** | Temporary failures (e.g. content script not ready) retry up to **3** times, then stop with a reason. |
+| **Invalid credentials stop** | Hard login errors stop monitoring instead of looping forever. |
+| **CAPTCHA pause** | Detects CAPTCHA / device verification, pauses monitoring, and shows **RESUME MONITORING**. |
+| **Manual session resume** | After you log in by hand, **Resume** clears pause state and continues monitoring. |
+
+### Alerts & panel feedback
+
+| Function | Description |
+|----------|-------------|
+| **Desktop notifications** | OS notifications for slots / booking / rate-limit style events (toggleable). |
+| **Alert sound** | Plays via an offscreen document + AudioContext (toggleable; Test Sound button). |
+| **Telegram** | Optional bot token + chat ID; test message button; HTML messages on key events. |
+| **Booking celebration** | Side panel banner when a slot is booked/rescheduled (with details). |
+| **Heartbeat status** | Status bar with heart indicator (idle / logging-in / active / success / warn / error). |
+| **Live stats** | Checks count, slots found, last check time, next check countdown. |
+| **Slot history** | Last detected bookable slots (date, time, facility) with Clear. |
+| **Activity log** | Timestamped events; color-tinted lines; Copy; jump-to-latest when scrolled up. |
+| **Account section collapse** | Login fields hide smoothly while monitoring is active. |
+
+### Settings & maintenance
+
+| Function | Description |
+|----------|-------------|
+| **Advanced settings** | Multi-facility, peak hours, Telegram, preferred time, backup, notifications. |
+| **Save Advanced** | Persists advanced prefs without starting monitoring. |
+| **Export settings** | Downloads JSON (credentials, config, schedule, telegram, notifications, reschedule, tab). |
+| **Import settings** | Restores from that JSON (useful when moving browsers/PCs). |
+| **Options page** | Full-tab settings page (`options.html`) for the same advanced-style prefs. |
+| **GitHub version check** | When the side panel opens (and monitoring is off), compares local version to GitHub `manifest.json` and logs if a newer version exists. **No auto-update** — you download and reload manually. |
+| **Password show/hide** | Eye toggle on the password field. |
+
+---
+
+## Supported facilities
+
+Canada (`en-ca`) consulates:
+
+| ID | City |
+|----|------|
+| 89 | Calgary |
+| 90 | Halifax |
+| 91 | Montreal |
+| 92 | Ottawa |
+| 93 | Quebec City |
+| 94 | Toronto |
+| 95 | Vancouver |
 
 ---
 
 ## Installation
 
-1. **Download** the code — click the green **Code** button on
-   [the repository](https://github.com/SatnamSinghToor/SardarJi-Visa-Scheduler)
-   → **Download ZIP**, then unzip. *(Or `git clone`
-   `https://github.com/SatnamSinghToor/SardarJi-Visa-Scheduler.git`.)*
+1. **Download** from [SatnamSinghToor/SardarJi-US-Visa-Scheduler](https://github.com/SatnamSinghToor/SardarJi-US-Visa-Scheduler)  
+   → **Code** → **Download ZIP**, then unzip  
+   *or* `git clone https://github.com/SatnamSinghToor/SardarJi-US-Visa-Scheduler.git`
 2. Open `chrome://extensions` (Edge: `edge://extensions`).
-3. Enable **Developer mode** (top-right).
-4. Click **Load unpacked** and select the unzipped folder (the one containing
-   `manifest.json`).
-5. **SardarJi US Visa Scheduler** now appears in your extensions — click its icon
-   to open the side panel.
+3. Enable **Developer mode**.
+4. Click **Load unpacked** and select the folder that contains `manifest.json`.
+5. Click the extension icon to open the **side panel**.
 
-> **Tip:** "Load unpacked" survives browser restarts. For a cleaner setup, launch
-> the browser with `--load-extension="C:\path\to\SardarJi-Visa-Scheduler"` using a
-> dedicated `--user-data-dir`.
+> **Tip:** Unpacked extensions survive browser restarts. For a dedicated profile you can also launch with  
+> `--load-extension="C:\path\to\SardarJi-US-Visa-Scheduler"` and a separate `--user-data-dir`.
 
 ---
 
-## Usage
-
-Click the extension icon to open the **side panel**.
+## Quick start
 
 ### Schedule a new appointment
 
-1. Enter your **email** and **password** (stored locally in the browser only).
-2. Choose a **facility** and your acceptable **date range**.
-3. Set **Check every (sec)** — a sensible interval (see the warning below).
-4. *(Optional)* Tick **Auto-book** to book automatically on a match.
-5. Press **START**. Press **STOP** to halt immediately.
+1. Open the side panel → **Schedule** tab.
+2. Enter **Email** and **Password** (stored only in browser local extension storage).
+3. Choose **Primary Facility** and **Date From / Date To**.
+4. Set **Check every (sec)** and **to max (sec)** (e.g. 60–120).
+5. Optional: enable **Auto-book when slot found**.
+6. Press **START**. Press **STOP** anytime to halt.
 
-### Reschedule an existing appointment
+### Reschedule to an earlier date
 
-Open the **Reschedule** tab:
+1. Open the **Reschedule** tab.
+2. Select **Facility**.
+3. Set **Date From → Date To** for the earlier window you want.
+4. Keep **Auto-reschedule** on (or off for alerts only).
+5. Press **START** (label adapts for reschedule mode).
+6. After login, the extension reads your **currently booked date** from the site.  
+   It will only consider slots **strictly before** that date.
 
-1. Pick the **facility**. Your **currently booked date** auto-fills after login
-   (or enter it manually).
-2. *(Optional)* Set the earliest acceptable date.
-3. Keep **Auto-reschedule** on to move the booking the moment an earlier date
-   opens (or leave it off for alerts only).
-4. Press **START RESCHEDULE**.
+### CAPTCHA appears
 
-The extension can never move your appointment to a *later* date — only earlier.
-If the account has no existing booking to move, it stops and tells you to book
-one first from the **Schedule** tab.
+The extension **cannot** solve CAPTCHAs. Monitoring pauses and shows **RESUME MONITORING**.  
+Log in manually on the visa tab, then press **Resume** in the panel.
 
-### If a CAPTCHA appears
+---
 
-The extension can't solve CAPTCHAs. When one blocks login, monitoring pauses,
-cookies are cleared, and a banner asks you to log in manually on the visa tab.
-Once you're logged in, press **RESUME MONITORING** in the side panel to
-continue where it left off.
+## Side panel UI
 
-### Advanced settings
+```
+┌─────────────────────────────────────┐
+│  SardarJi US Visa Scheduler         │
+│  ♥ Status (Idle / Active / …)       │
+│  [CAPTCHA banner + Resume]          │
+│  [Booking celebration banner]       │
+│  Email / Password (hides while run) │
+│  [ Schedule | Reschedule ]          │
+│  Facility · Dates · Interval · Auto │
+│  ▸ Advanced Settings                │
+│     Multi-facility chips            │
+│     Peak hours + weekdays           │
+│     Telegram + Test                 │
+│     Preferred time of day           │
+│     Export / Import                 │
+│     Sound + Desktop notif           │
+│  [ START ]  [ STOP ]                │
+│  Checks · Found · Last · Next check │
+│  Slot History                       │
+│  Activity Log                       │
+│  v1.3.6                             │
+└─────────────────────────────────────┘
+```
 
-Under **Advanced** you can configure:
+### Advanced settings detail
 
-- **Multiple facilities** — check several consulates at once.
-- **Active hours** — one or two time windows, plus weekdays-only.
-- **Telegram alerts** — bot token + chat ID, with a test-message button.
-- **Preferred time range** and **sound / desktop notification** toggles.
-- **Export / Import** — save your full setup to a JSON file, or load one back
-  (useful when moving to a new machine or browser profile).
+| Setting | Default / notes |
+|---------|-----------------|
+| **Monitor multiple facilities** | Check any combination of the 7 cities. |
+| **Only during peak hours** | On by default with Morning `05:00–08:00` and Night `23:00–01:00`. |
+| **Weekdays only** | Off by default. |
+| **Telegram** | Off until you enable + enter bot token and chat ID. |
+| **Preferred time** | Blank = any time of day. |
+| **Sound / desktop** | On by default. |
+
+Click **SAVE ADVANCED** after changing advanced fields so they persist even before the next START.
+
+---
+
+## How monitoring works
+
+```
+START
+  → save config + credentials
+  → clear/open visa tab → login (if needed)
+  → reach appointment page → capture schedule ID
+  → beginMonitoringLoop()
+       → scheduleNext()  // random delay in [intervalMin, intervalMax]
+       → alarm "check-slots"
+            → (optional) skip if outside peak hours / weekdays
+            → content script DO_CHECK
+            → days/times API per facility
+            → SLOT_FOUND? → notify (+ optional book)
+            → CHECK_COMPLETE → update stats → scheduleNext again
+       → if gap is long: alarm "keep-alive" pings session
+STOP
+  → clear alarms, abort content work, monitoring = false
+```
+
+### Rate limiting
+
+| Consecutive 429s | Backoff |
+|------------------|---------|
+| 1 | 30 min |
+| 2 | 60 min |
+| 3 | 120 min |
+| 4+ | 240 min (cap) |
+
+A normal completed check resets the strike counter.
+
+---
+
+## Login, session & CAPTCHA
+
+| Situation | Behavior |
+|-----------|----------|
+| Not logged in | Opens sign-in, fills credentials, waits for success. |
+| Session expired mid-run | Detected via login page / sign-in URL; auto re-login. |
+| Keep-alive sees login page | Treats session as dead and starts a fresh login. |
+| CAPTCHA / verification | Pauses; you log in manually; **Resume** continues. |
+| Bad password / hard error | Stops with a clear log reason. |
+| Content script not ready | Retries; then treats as transient login failure (retry cap). |
+| Extension reload mid-run | Monitoring flag + stats preserved; loop rescheduled. |
+
+---
+
+## Booking & reschedule logic
+
+1. **Find days** in range (and before booked date if reschedule).
+2. **Confirm times** exist for the best day (bookable).
+3. **Apply preferred time window** if configured.
+4. If **autoBook**:
+   - Try **direct API** book first.
+   - Else open calendar UI, pick date/time, confirm.
+5. **finalizeBooking** requires **explicit** success text/state on the page.
+6. On success: celebration banner, Telegram/desktop/sound, monitoring stops (booked).
+7. On failure / ambiguous page: log reason and **resume monitoring** (does not fake success).
+
+Reschedule never selects `date >= currently booked date`.
+
+---
+
+## Alerts & notifications
+
+| Channel | When |
+|---------|------|
+| **Desktop** | Slot found, booked, and similar high-signal events (if enabled). |
+| **Sound** | Slot found / booking success (if enabled); offscreen audio document. |
+| **Telegram** | Slot found, booked, rate-limited, and related status (if enabled). |
+| **Side panel** | Status heart, celebration banner, activity log, slot history. |
+
+Telegram setup (brief):
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) → copy **token**.
+2. Get your **chat ID** (user or group).
+3. Paste both under Advanced → enable Telegram → **Test Message**.
+
+---
+
+## Settings export / import
+
+**Export** writes a JSON file including:
+
+- `credentials` (email/password)
+- `config` (facility, dates, intervals, mode, scheduleId, time prefs, …)
+- `schedule` (peak hours)
+- `telegram`
+- `notifications`
+- `reschedule` prefs
+- `activeTab`
+- `exportedAt`, `version`
+
+**Import** merges those keys back into `chrome.storage.local`.  
+Treat the export file as **secret** (it can contain your password).
 
 ---
 
 ## Updating
 
-The side panel's Activity Log tells you when a newer version is on GitHub.
-To update: download the latest ZIP, replace the folder contents, then
-`chrome://extensions` → **SardarJi US Visa Scheduler** → **Reload**.
+1. Side panel activity log may note when GitHub has a newer version (check runs when monitoring is **off**).
+2. Download the latest ZIP (or `git pull`).
+3. Replace folder contents if needed.
+4. `chrome://extensions` → **SardarJi US Visa Scheduler** → **Reload**.
 
----
-
-## Privacy
-
-- Your **email and password never leave your computer** — they are stored in the
-  browser's local extension storage and used only to sign in to the official
-  visa website, exactly as you would yourself.
-- The only outbound requests are to the **visa website**, **GitHub** (to check
-  for a newer version — read-only, no data sent), and, if you enable it, to
-  **your own Telegram bot**.
-- The full source is public in this repository.
-
----
-
-## Important notes
-
-- **Terms of Service.** Automating `usvisa-info.com` may violate its terms, and
-  aggressive use can get your account or IP temporarily blocked. Use at your own
-  risk, on your own account.
-- **Choose a reasonable interval.** A very small check interval raises both the
-  block risk and the load on the server — keep it sensible.
-- **CAPTCHA / device verification** cannot be solved automatically. If one
-  appears, the extension stops and asks you to log in manually once, then resume.
+Settings in local storage normally survive a reload.
 
 ---
 
 ## Project structure
 
-| File / folder      | Purpose                                                        |
-|--------------------|----------------------------------------------------------------|
-| `manifest.json`    | Extension manifest (MV3)                                        |
-| `background.js`    | Service worker — login flow, monitoring loop, alerts           |
-| `content.js`       | Runs on the visa site — login, slot check, booking             |
-| `sidebar.*`        | Side panel UI (the screen you interact with)                   |
-| `options.*`        | Settings page                                                  |
-| `options-base.css` | Shared form styles                                             |
-| `offscreen.*`      | Plays the alert sound                                          |
-| `icons/`           | Extension icons                                                |
+| Path | Role |
+|------|------|
+| `manifest.json` | MV3 manifest, permissions, side panel, content script, options |
+| `background.js` | Service worker: start/stop, login orchestration, alarms, rate-limit, Telegram, desktop notify, version check |
+| `content.js` | Runs on `ais.usvisa-info.com`: login, navigation, slot check, keep-alive, book/reschedule |
+| `sidebar.html` / `sidebar.js` / `sidebar.css` | Main side panel UI |
+| `options.html` / `options.js` / `options-base.css` | Full-page options UI + shared form styles |
+| `offscreen.html` / `offscreen.js` | Offscreen document that plays the alert sound |
+| `icons/` | 16 / 48 / 128 px icons |
+
+### Permissions (why)
+
+| Permission | Use |
+|------------|-----|
+| `storage` | Credentials, config, stats, log |
+| `alarms` | Check interval + keep-alive |
+| `notifications` | Desktop alerts |
+| `offscreen` | Sound playback under MV3 |
+| `tabs` / `activeTab` | Control the visa tab |
+| `cookies` / `browsingData` | Clean session for fresh login |
+| `sidePanel` | Main UI |
+| Host: `ais.usvisa-info.com` | Visa site |
+| Host: `api.telegram.org` | Optional Telegram |
+| Host: `raw.githubusercontent.com` | Version check only |
 
 ---
 
-## Disclaimer
+## Architecture (message flow)
 
-This project is provided for educational and personal use. You are solely
-responsible for complying with the website's Terms of Service and all applicable
-laws. The authors accept no liability for how it is used.
+```
+┌────────────┐     START_MONITORING / STOP / RESUME      ┌──────────────┐
+│  sidebar   │ ◄──────────────────────────────────────► │  background  │
+│  (UI)      │     LOG / stats / SLOT / BOOKING events    │  (worker)    │
+└────────────┘                                           └──────┬───────┘
+                                                                │
+                     DO_LOGIN · DO_CHECK · KEEP_ALIVE ·          │
+                     FIND_SCHEDULE · DETECT_BOOKED_DATE · ABORT  │
+                                                                ▼
+                                                         ┌──────────────┐
+                                                         │  content.js  │
+                                                         │  (visa page) │
+                                                         └──────────────┘
+                                                                │
+                                                         days/times APIs
+                                                         book form / UI
+```
+
+Key content-script commands:
+
+| Message | Action |
+|---------|--------|
+| `WHAT_PAGE` | Report current page type |
+| `DO_LOGIN` | Auto-fill and submit login |
+| `FIND_SCHEDULE` / `GO_TO_SCHEDULE` | Locate or open schedule appointment |
+| `DO_CHECK` | Run multi-facility day/time scan |
+| `KEEP_ALIVE` | Light session ping |
+| `DO_BOOK` | Start booking for a date |
+| `DETECT_BOOKED_DATE` / `GET_BOOKED_DATE` | Read current appointment date |
+| `ABORT` | Cancel long-running sequences after STOP |
+
+---
+
+## Privacy
+
+- **Email and password never leave your computer** except when submitted to the official visa site login form (same as you typing them yourself).
+- Stored in **Chrome extension local storage** only.
+- Outbound network:
+  - `ais.usvisa-info.com` — monitoring and booking
+  - `raw.githubusercontent.com` — read-only version check (no personal data)
+  - `api.telegram.org` — only if **you** enable Telegram with **your** bot
+- Full source is public in this repository.
+
+---
+
+## Important notes & disclaimer
+
+- **Terms of Service.** Automating `usvisa-info.com` may violate its terms. Aggressive intervals can get your account or IP temporarily blocked. Use at your own risk on your own account.
+- **Use a sensible interval.** Very low check intervals increase block risk and server load.
+- **CAPTCHA cannot be solved automatically.** Pause → manual login → Resume.
+- **Canada / en-ca only** in the current build (facility IDs and paths are hard-coded for that site).
+- This project is for **educational and personal** use. You are solely responsible for compliance with the site’s Terms of Service and applicable laws. The authors accept no liability for how it is used.
+
+---
+
+## License / contribution
+
+Issues and pull requests are welcome on  
+[github.com/SatnamSinghToor/SardarJi-US-Visa-Scheduler](https://github.com/SatnamSinghToor/SardarJi-US-Visa-Scheduler).
